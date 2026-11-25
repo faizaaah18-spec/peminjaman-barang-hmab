@@ -7,15 +7,34 @@ Semarang. Aplikasi dilindungi dengan **login petugas**.
 ## Fitur
 
 - Login petugas/pengurus HMJ sebelum mengakses aplikasi.
-- Dashboard ringkasan inventaris, transaksi berjalan, dan keterlambatan.
-- Pengelolaan data barang: kode, nama, kategori, jumlah, kondisi, lokasi.
+- Dashboard dengan 4 KPI: peminjaman dalam proses, omzet bulan ini, laba bersih
+  bulan ini, dan kerugian barang (rusak + hilang).
+- Pengelolaan data barang: kode, nama, kategori, jumlah, kondisi, lokasi,
+  **harga beli barang baru**, dan **biaya perbaikan**.
 - Pengelolaan data peminjam: nama, NIM, kelas/prodi, kontak.
 - Pencatatan peminjaman dengan beberapa barang dalam satu transaksi.
-- Pencatatan pengembalian beserta jumlah dan kondisi setelah digunakan.
+- Pencatatan pengembalian beserta jumlah, kondisi, tindak lanjut, dan denda.
+- **Denda otomatis**: rusak ringan = biaya perbaikan; rusak berat/hilang =
+  harga beli barang baru. Denda dicatat sebagai uang masuk.
+- Pencatatan seluruh pergerakan uang masuk/keluar (kas): denda, donasi,
+  pembelian barang, dan perbaikan barang.
 - Stok tersedia otomatis berkurang saat dipinjam dan bertambah saat kembali.
-- Penandaan transaksi terlambat dan pencatatan tindak lanjut kerusakan/hilang.
-- Riwayat transaksi dengan filter status, pencarian, dan periode.
-- Laporan inventaris, transaksi terlambat, dan riwayat peminjaman (unduh CSV).
+- Penandaan transaksi terlambat dan perhitungan kerugian barang.
+- Riwayat transaksi dan riwayat kas dengan filter (unduh CSV).
+- Laporan inventaris, transaksi terlambat, riwayat peminjaman, dan arus kas.
+
+## Aturan Denda & Pencatatan Uang
+
+| Kondisi Barang | Dasar Denda | Pencatatan Kas |
+|---|---|---|
+| Baik | Tidak ada denda | - |
+| Rusak Ringan | Biaya perbaikan barang | Uang masuk (denda) |
+| Rusak Berat | Harga beli barang baru | Uang masuk (denda) |
+| Hilang | Harga beli barang baru | Uang masuk (denda) |
+
+Pembelian barang baru dan biaya perbaikan dicatat manual sebagai **uang keluar**
+melalui menu **💰 Keuangan → Catat Transaksi**. Semua transaksi kas bisa dilihat
+dan diunduh pada menu yang sama atau pada tab **Arus Kas & Denda** di Laporan.
 
 ## Akun Login Bawaan
 

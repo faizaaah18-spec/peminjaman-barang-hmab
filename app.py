@@ -102,6 +102,13 @@ def tanggal_indo(nilai):
         return str(nilai)
 
 
+def rupiah(nilai):
+    try:
+        return "Rp " + f"{int(float(nilai)):,}".replace(",", ".")
+    except (TypeError, ValueError):
+        return "Rp 0"
+
+
 def ke_dataframe(rows):
     return pd.DataFrame([dict(r) for r in rows])
 
@@ -132,12 +139,21 @@ def halaman_dashboard():
     st.caption("Ringkasan inventaris dan transaksi HMJ Administrasi Bisnis.")
 
     s = db.statistik()
-    kolom = st.columns(5)
-    kolom[0].metric("Jenis Barang", s["jenis_barang"])
-    kolom[1].metric("Total Unit", s["total_unit"])
-    kolom[2].metric("Tersedia", s["tersedia"])
-    kolom[3].metric("Sedang Dipinjam", s["dipinjam"])
-    kolom[4].metric("Transaksi Berjalan", s["transaksi_berjalan"])
+    keu = db.ringkasan_kas_bulan()
+    rugi = db.kerugian_barang()
+
+    kolom = st.columns(4)
+    kolom[0].metric("Peminjaman Dalam Proses", s["transaksi_berjalan"])
+    kolom[1].metric("Omzet Bulan Ini", rupiah(keu["masuk"]))
+    kolom[2].metric("Laba Bersih Bulan Ini", rupiah(keu["laba"]))
+    kolom[3].metric("Kerugian Barang", rupiah(rugi["total"]))
+
+    st.caption(
+        f"Omzet bulan {keu['bulan']}: uang masuk {rupiah(keu['masuk'])} · "
+        f"uang keluar {rupiah(keu['keluar'])}. "
+        f"Kerugian: rusak ringan {rugi['jml_ringan']} unit, "
+        f"rusak berat {rugi['jml_berat']} unit, hilang {rugi['jml_hilang']} unit."
+    )
 
     if s["terlambat"]:
         st.warning(
@@ -174,6 +190,15 @@ def halaman_dashboard():
                 "Sisa Barang", "Status", "Keterangan"]],
             hide_index=True,
         )
+
+    st.subheader("Arus Kas Bulan Ini")
+    kas_bulan_ini = db.list_kas(bulan=keu["bulan"])
+    if not kas_bulan_ini:
+        st.caption("Belum ada pencatatan uang masuk/keluar bulan ini.")
+    else:
+        df_kas = ke_dataframe(kas_bulan_ini)
+        harian = df_kas.groupby(["tanggal", "jenis"])["jumlah"].sum().unstack(fill_value=0)
+        st.bar_chart(harian)
 
     st.subheader("Barang Tidak Tersedia")
     habis = [b for b in db.list_barang() if b["jumlah_tersedia"] == 0]
@@ -225,11 +250,16 @@ def halaman_barang():
                     "jumlah_tersedia": "Tersedia",
                     "kondisi": "Kondisi",
                     "lokasi": "Lokasi",
+                    "harga_beli": "Harga Beli",
+                    "harga_perbaikan": "Biaya Perbaikan",
                 }
             )
+            df["Harga Beli"] = df["Harga Beli"].map(rupiah)
+            df["Biaya Perbaikan"] = df["Biaya Perbaikan"].map(rupiah)
             st.dataframe(
                 df[["Kode", "Nama Barang", "Kategori", "Total", "Tersedia",
-                    "Dipinjam", "Kondisi", "Lokasi"]],
+                    "Dipinjam", "Kondisi", "Lokasi", "Harga Beli",
+                    "Biaya Perbaikan"]],
                 hide_index=True,
             )
             unduh_csv(df, "data_barang.csv", "unduh_barang")
@@ -243,6 +273,13 @@ def halaman_barang():
             jumlah = c1.number_input("Jumlah Total *", min_value=1, value=1, step=1)
             kondisi = c2.selectbox("Kondisi *", db.KONDISI_BARANG)
             lokasi = st.text_input("Lokasi Penyimpanan *", value="Gudang HMJ")
+            c3, c4 = st.columns(2)
+            harga_beli = c3.number_input(
+                "Harga Beli Barang Baru (Rp)", min_value=0, value=0, step=50000
+            )
+            harga_perbaikan = c4.number_input(
+                "Biaya Perbaikan (Rp)", min_value=0, value=0, step=25000
+            )
 
             if st.form_submit_button("Simpan Barang", type="primary"):
                 if not kode.strip() or not nama.strip() or not kategori.strip():
@@ -251,7 +288,10 @@ def halaman_barang():
                     st.error("Lokasi penyimpanan wajib diisi.")
                 else:
                     try:
-                        db.tambah_barang(kode, nama, kategori, jumlah, kondisi, lokasi)
+                        db.tambah_barang(
+                            kode, nama, kategori, jumlah, kondisi, lokasi,
+                            harga_beli, harga_perbaikan,
+                        )
                         flash(f"Barang '{nama.strip()}' berhasil ditambahkan.")
                         st.rerun()
                     except ValueError as e:
@@ -284,6 +324,15 @@ def halaman_barang():
                     if barang["kondisi"] in db.KONDISI_BARANG else 0,
                 )
                 lokasi = st.text_input("Lokasi Penyimpanan *", value=barang["lokasi"])
+                c3, c4 = st.columns(2)
+                harga_beli = c3.number_input(
+                    "Harga Beli Barang Baru (Rp)", min_value=0,
+                    value=int(barang["harga_beli"] or 0), step=50000,
+                )
+                harga_perbaikan = c4.number_input(
+                    "Biaya Perbaikan (Rp)", min_value=0,
+                    value=int(barang["harga_perbaikan"] or 0), step=25000,
+                )
 
                 if st.form_submit_button("Simpan Perubahan", type="primary"):
                     if not kode.strip() or not nama.strip() or not kategori.strip():
@@ -291,7 +340,8 @@ def halaman_barang():
                     else:
                         try:
                             db.ubah_barang(
-                                pilihan, kode, nama, kategori, jumlah, kondisi, lokasi
+                                pilihan, kode, nama, kategori, jumlah, kondisi, lokasi,
+                                harga_beli, harga_perbaikan,
                             )
                             flash(f"Barang '{nama.strip()}' berhasil diperbarui.")
                             st.rerun()
@@ -564,6 +614,7 @@ def halaman_pengembalian():
                 "Kondisi Awal": d["kondisi_awal"] or "-",
                 "Kondisi Akhir": d["kondisi_kembali"] or "-",
                 "Tindak Lanjut": d["tindak_lanjut"] or "-",
+                "Denda": rupiah(d["denda"]),
             }
             for d in detail
         ]
@@ -604,6 +655,11 @@ def halaman_pengembalian():
             placeholder="Wajib diisi jika rusak atau hilang",
             key=f'kembali_tindak_{d["id"]}',
         )
+        estimasi = db.hitung_denda(
+            kondisi, d["harga_beli"], d["harga_perbaikan"], qty
+        )
+        st.caption(f"💸 Estimasi denda: **{rupiah(estimasi)}**")
+
         hasil[d["id"]] = {
             "jumlah": qty,
             "kondisi": kondisi,
@@ -611,8 +667,10 @@ def halaman_pengembalian():
         }
 
     st.caption(
-        "Barang dengan kondisi **Hilang** akan mengurangi jumlah total inventaris. "
-        "Barang rusak akan memperbarui kondisi inventaris."
+        "Aturan denda: **Rusak Ringan** = biaya perbaikan barang; "
+        "**Rusak Berat / Hilang** = harga beli barang baru. "
+        "Denda otomatis dicatat sebagai **uang masuk**. Barang hilang juga "
+        "mengurangi jumlah total inventaris."
     )
 
     if st.button("Proses Pengembalian", type="primary", key="proses_kembali"):
@@ -644,7 +702,20 @@ def halaman_pengembalian():
                 for key in list(st.session_state.keys()):
                     if key.startswith("kembali_qty_") or key.startswith("kembali_kondisi_") or key.startswith("kembali_tindak_"):
                         del st.session_state[key]
-                flash(f"Pengembalian berhasil dicatat. Status transaksi: {status}.")
+                harga = {
+                    d["id"]: (d["harga_beli"], d["harga_perbaikan"])
+                    for d in detail
+                }
+                total_denda = sum(
+                    db.hitung_denda(
+                        data["kondisi"], *harga[detail_id], data["jumlah"]
+                    )
+                    for detail_id, data in hasil.items()
+                )
+                flash(
+                    f"Pengembalian berhasil dicatat. Status: {status}. "
+                    f"Total denda: {rupiah(total_denda)}."
+                )
                 st.rerun()
             except ValueError as e:
                 st.error(str(e))
@@ -760,11 +831,105 @@ def halaman_riwayat():
                 "Kondisi Akhir": d["kondisi_kembali"] or "-",
                 "Tgl Kembali": tanggal_indo(d["tanggal_kembali"]),
                 "Tindak Lanjut": d["tindak_lanjut"] or "-",
+                "Denda": rupiah(d["denda"]),
             }
             for d in detail
         ]
     )
     st.dataframe(df_detail, hide_index=True)
+
+
+# ---------------------------------------------------------------------------
+# Keuangan
+# ---------------------------------------------------------------------------
+
+def halaman_keuangan():
+    st.header("💰 Keuangan & Denda")
+    st.caption(
+        "Catat semua uang masuk/keluar serta denda kerusakan dan kehilangan barang."
+    )
+
+    bulan = date.today().strftime("%Y-%m")
+    ring = db.ringkasan_kas_bulan(bulan)
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Uang Masuk Bulan Ini", rupiah(ring["masuk"]))
+    c2.metric("Uang Keluar Bulan Ini", rupiah(ring["keluar"]))
+    c3.metric("Laba Bersih Bulan Ini", rupiah(ring["laba"]))
+
+    tab_catat, tab_riwayat, tab_aturan = st.tabs(
+        ["➕ Catat Transaksi", "📋 Riwayat Kas", "📌 Aturan Denda"]
+    )
+
+    with tab_catat:
+        with st.form("form_kas", clear_on_submit=True):
+            tanggal = st.date_input("Tanggal", value=date.today(), key="kas_tanggal")
+            jenis = st.selectbox("Jenis", db.JENIS_KAS, key="kas_jenis")
+            pilihan_kategori = (
+                db.KATEGORI_MASUK if jenis == "Masuk" else db.KATEGORI_KELUAR
+            )
+            kategori = st.selectbox("Kategori", pilihan_kategori, key="kas_kategori")
+            jumlah = st.number_input(
+                "Jumlah (Rp)", min_value=1, value=10000, step=10000, key="kas_jumlah"
+            )
+            keterangan = st.text_input(
+                "Keterangan", placeholder="Contoh: Pembelian kabel HDMI",
+                key="kas_keterangan",
+            )
+            if st.form_submit_button("Simpan Transaksi", type="primary"):
+                try:
+                    db.tambah_kas(
+                        tanggal.isoformat(), jenis, kategori, jumlah, keterangan
+                    )
+                    flash(
+                        f"Transaksi kas {jenis.lower()} {rupiah(jumlah)} berhasil dicatat."
+                    )
+                    st.rerun()
+                except ValueError as e:
+                    st.error(str(e))
+
+    with tab_riwayat:
+        c4, c5 = st.columns(2)
+        filter_jenis = c4.selectbox(
+            "Filter jenis", ["Semua"] + db.JENIS_KAS, key="kas_filter_jenis"
+        )
+        filter_bulan = c5.text_input(
+            "Periode (YYYY-MM)", value=bulan, key="kas_filter_bulan"
+        )
+        rows = db.list_kas(
+            None if filter_jenis == "Semua" else filter_jenis,
+            filter_bulan.strip() or None,
+        )
+        if not rows:
+            st.info("Belum ada transaksi kas pada periode ini.")
+        else:
+            df = ke_dataframe(rows)
+            df["Tanggal"] = df["tanggal"].map(tanggal_indo)
+            df["Jumlah"] = df["jumlah"].map(rupiah)
+            df = df.rename(
+                columns={
+                    "jenis": "Jenis",
+                    "kategori": "Kategori",
+                    "keterangan": "Keterangan",
+                }
+            )
+            kolom = ["Tanggal", "Jenis", "Kategori", "Jumlah", "Keterangan"]
+            st.dataframe(df[kolom], hide_index=True)
+            unduh_csv(df[kolom], "riwayat_kas.csv", "unduh_kas")
+
+    with tab_aturan:
+        st.markdown(
+            """
+            | Kondisi Barang | Dasar Denda | Dicatat Sebagai |
+            |---|---|---|
+            | Baik | Tidak ada denda | - |
+            | Rusak Ringan | Biaya perbaikan barang | Uang masuk |
+            | Rusak Berat | Harga beli barang baru | Uang masuk |
+            | Hilang | Harga beli barang baru | Uang masuk |
+
+            Pembelian barang baru dan biaya perbaikan yang dikeluarkan HMJ
+            dicatat sebagai **uang keluar** melalui menu **Catat Transaksi**.
+            """
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -775,8 +940,9 @@ def halaman_laporan():
     st.header("📊 Laporan")
     st.caption("Rekap inventaris, keterlambatan, dan riwayat peminjaman.")
 
-    tab_inventaris, tab_terlambat, tab_riwayat = st.tabs(
-        ["📦 Rekap Inventaris", "⏰ Transaksi Terlambat", "📄 Riwayat Peminjaman"]
+    tab_inventaris, tab_terlambat, tab_riwayat, tab_keuangan = st.tabs(
+        ["📦 Rekap Inventaris", "⏰ Transaksi Terlambat",
+         "📄 Riwayat Peminjaman", "💰 Arus Kas & Denda"]
     )
 
     with tab_inventaris:
@@ -791,8 +957,12 @@ def halaman_laporan():
                 "dipinjam": "Dipinjam",
                 "kondisi": "Kondisi",
                 "lokasi": "Lokasi",
+                "harga_beli": "Harga Beli",
+                "harga_perbaikan": "Biaya Perbaikan",
             }
         )
+        inv["Harga Beli"] = inv["Harga Beli"].map(rupiah)
+        inv["Biaya Perbaikan"] = inv["Biaya Perbaikan"].map(rupiah)
 
         c1, c2, c3 = st.columns(3)
         c1.metric("Total Unit", int(inv["Total"].sum()))
@@ -865,6 +1035,7 @@ def halaman_laporan():
                     "kondisi_awal": "Kondisi Awal",
                     "kondisi_kembali": "Kondisi Akhir",
                     "tindak_lanjut": "Tindak Lanjut",
+                    "denda": "Denda",
                     "tanggal_kembali": "Tgl Kembali",
                     "tanggal_pinjam": "Tgl Pinjam",
                     "batas_kembali": "Batas Kembali",
@@ -874,8 +1045,43 @@ def halaman_laporan():
                 }
             )
             df = format_tanggal(df, ["Tgl Pinjam", "Batas Kembali", "Tgl Kembali"])
+            df["Denda"] = df["Denda"].map(rupiah)
             st.dataframe(df, hide_index=True)
             unduh_csv(df, "riwayat_peminjaman.csv", "unduh_laporan_riwayat")
+
+    with tab_keuangan:
+        bulan = date.today().strftime("%Y-%m")
+        ring = db.ringkasan_kas_bulan(bulan)
+        rugi = db.kerugian_barang()
+        k1, k2, k3 = st.columns(3)
+        k1.metric("Uang Masuk", rupiah(ring["masuk"]))
+        k2.metric("Uang Keluar", rupiah(ring["keluar"]))
+        k3.metric("Laba Bersih", rupiah(ring["laba"]))
+
+        st.caption(
+            f"Kerugian barang: rusak ringan {rupiah(rugi['ringan'])} "
+            f"({rugi['jml_ringan']} unit), rusak berat {rupiah(rugi['berat'])} "
+            f"({rugi['jml_berat']} unit), hilang {rupiah(rugi['hilang'])} "
+            f"({rugi['jml_hilang']} unit)."
+        )
+
+        rows_kas = db.list_kas()
+        if not rows_kas:
+            st.info("Belum ada pencatatan uang masuk/keluar.")
+        else:
+            df_kas = ke_dataframe(rows_kas)
+            df_kas["Tanggal"] = df_kas["tanggal"].map(tanggal_indo)
+            df_kas["Jumlah"] = df_kas["jumlah"].map(rupiah)
+            df_kas = df_kas.rename(
+                columns={
+                    "jenis": "Jenis",
+                    "kategori": "Kategori",
+                    "keterangan": "Keterangan",
+                }
+            )
+            kolom_kas = ["Tanggal", "Jenis", "Kategori", "Jumlah", "Keterangan"]
+            st.dataframe(df_kas[kolom_kas], hide_index=True)
+            unduh_csv(df_kas[kolom_kas], "laporan_arus_kas.csv", "unduh_kas_laporan")
 
 
 # ---------------------------------------------------------------------------
@@ -888,6 +1094,7 @@ MENU = {
     "👥 Data Peminjam": halaman_peminjam,
     "📝 Peminjaman Baru": halaman_peminjaman,
     "📤 Pengembalian": halaman_pengembalian,
+    "💰 Keuangan": halaman_keuangan,
     "🗂️ Riwayat Transaksi": halaman_riwayat,
     "📊 Laporan": halaman_laporan,
 }

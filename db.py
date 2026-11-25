@@ -14,6 +14,27 @@ KONDISI_BARANG = ["Baik", "Rusak Ringan", "Rusak Berat"]
 KONDISI_KEMBALI = ["Baik", "Rusak Ringan", "Rusak Berat", "Hilang"]
 STATUS = ["Berjalan", "Sebagian", "Selesai"]
 
+# Harga beli barang baru dan biaya perbaikan (rupiah).
+HARGA_BARANG = {
+    "BRG-001": (3500000, 500000),
+    "BRG-002": (150000, 50000),
+    "BRG-003": (1200000, 250000),
+    "BRG-004": (1800000, 300000),
+    "BRG-005": (6500000, 800000),
+    "BRG-006": (600000, 150000),
+    "BRG-007": (350000, 100000),
+    "BRG-008": (1500000, 300000),
+    "BRG-009": (200000, 50000),
+    "BRG-010": (2200000, 400000),
+}
+
+JENIS_KAS = ["Masuk", "Keluar"]
+KATEGORI_KAS = [
+    "Denda", "Donasi", "Lainnya", "Pembelian Barang", "Perbaikan Barang",
+]
+KATEGORI_MASUK = ["Denda", "Donasi", "Lainnya"]
+KATEGORI_KELUAR = ["Pembelian Barang", "Perbaikan Barang", "Lainnya"]
+
 USERNAME_DEFAULT = "admin"
 PASSWORD_DEFAULT = "admin123"
 
@@ -54,7 +75,9 @@ def init_db(admin_username=USERNAME_DEFAULT, admin_password=PASSWORD_DEFAULT):
                 jumlah_total INTEGER NOT NULL DEFAULT 0 CHECK (jumlah_total >= 0),
                 jumlah_tersedia INTEGER NOT NULL DEFAULT 0 CHECK (jumlah_tersedia >= 0),
                 kondisi TEXT NOT NULL DEFAULT 'Baik',
-                lokasi TEXT NOT NULL DEFAULT '-'
+                lokasi TEXT NOT NULL DEFAULT '-',
+                harga_beli INTEGER NOT NULL DEFAULT 0,
+                harga_perbaikan INTEGER NOT NULL DEFAULT 0
             );
 
             CREATE TABLE IF NOT EXISTS peminjam (
@@ -86,7 +109,19 @@ def init_db(admin_username=USERNAME_DEFAULT, admin_password=PASSWORD_DEFAULT):
                 kondisi_awal TEXT NOT NULL DEFAULT '',
                 kondisi_kembali TEXT NOT NULL DEFAULT '',
                 tindak_lanjut TEXT NOT NULL DEFAULT '',
+                denda INTEGER NOT NULL DEFAULT 0,
                 tanggal_kembali TEXT NOT NULL DEFAULT ''
+            );
+
+            CREATE TABLE IF NOT EXISTS kas (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                tanggal TEXT NOT NULL,
+                jenis TEXT NOT NULL CHECK (jenis IN ('Masuk', 'Keluar')),
+                kategori TEXT NOT NULL,
+                jumlah INTEGER NOT NULL CHECK (jumlah >= 0),
+                keterangan TEXT NOT NULL DEFAULT '',
+                detail_id INTEGER REFERENCES detail_peminjaman(id),
+                barang_id INTEGER REFERENCES barang(id)
             );
 
             CREATE TABLE IF NOT EXISTS petugas (
@@ -98,6 +133,26 @@ def init_db(admin_username=USERNAME_DEFAULT, admin_password=PASSWORD_DEFAULT):
             """
         )
 
+        # Migrasi untuk database yang sudah ada dari versi sebelumnya.
+        def tambah_kolom(tabel, kolom, definisi):
+            sudah_ada = {
+                baris["name"]
+                for baris in conn.execute(f"PRAGMA table_info({tabel})")
+            }
+            if kolom not in sudah_ada:
+                conn.execute(f"ALTER TABLE {tabel} ADD COLUMN {kolom} {definisi}")
+
+        tambah_kolom("barang", "harga_beli", "INTEGER NOT NULL DEFAULT 0")
+        tambah_kolom("barang", "harga_perbaikan", "INTEGER NOT NULL DEFAULT 0")
+        tambah_kolom("detail_peminjaman", "denda", "INTEGER NOT NULL DEFAULT 0")
+
+        for kode, (beli, perbaikan) in HARGA_BARANG.items():
+            conn.execute(
+                """UPDATE barang SET harga_beli = ?, harga_perbaikan = ?
+                   WHERE kode = ? AND harga_beli = 0 AND harga_perbaikan = 0""",
+                (beli, perbaikan, kode),
+            )
+
         if conn.execute("SELECT COUNT(*) FROM petugas").fetchone()[0] == 0:
             conn.execute(
                 "INSERT INTO petugas (username, nama, password) VALUES (?, ?, ?)",
@@ -108,19 +163,20 @@ def init_db(admin_username=USERNAME_DEFAULT, admin_password=PASSWORD_DEFAULT):
         if conn.execute("SELECT COUNT(*) FROM barang").fetchone()[0] == 0:
             conn.executemany(
                 """INSERT INTO barang
-                   (kode, nama, kategori, jumlah_total, jumlah_tersedia, kondisi, lokasi)
-                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                   (kode, nama, kategori, jumlah_total, jumlah_tersedia,
+                    kondisi, lokasi, harga_beli, harga_perbaikan)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 [
-                    ("BRG-001", "Proyektor Epson", "Elektronik", 2, 2, "Baik", "Lemari Sekretariat"),
-                    ("BRG-002", "Kabel HDMI 10 meter", "Elektronik", 3, 3, "Baik", "Lemari Sekretariat"),
-                    ("BRG-003", "Mikrofon Wireless", "Elektronik", 2, 2, "Baik", "Lemari Sekretariat"),
-                    ("BRG-004", "Speaker Aktif", "Elektronik", 2, 2, "Baik", "Gudang HMJ"),
-                    ("BRG-005", "Kamera DSLR", "Dokumentasi", 1, 1, "Baik", "Lemari Sekretariat"),
-                    ("BRG-006", "Tripod Kamera", "Dokumentasi", 2, 2, "Baik", "Gudang HMJ"),
-                    ("BRG-007", "Standing Banner", "Perlengkapan Acara", 4, 4, "Baik", "Gudang HMJ"),
-                    ("BRG-008", "Tenda Lipat", "Perlengkapan Acara", 2, 2, "Baik", "Gudang HMJ"),
-                    ("BRG-009", "Kabel Extension", "Elektronik", 3, 3, "Baik", "Gudang HMJ"),
-                    ("BRG-010", "Printer Portable", "Elektronik", 1, 1, "Rusak Ringan", "Lemari Sekretariat"),
+                    ("BRG-001", "Proyektor Epson", "Elektronik", 2, 2, "Baik", "Lemari Sekretariat", *HARGA_BARANG["BRG-001"]),
+                    ("BRG-002", "Kabel HDMI 10 meter", "Elektronik", 3, 3, "Baik", "Lemari Sekretariat", *HARGA_BARANG["BRG-002"]),
+                    ("BRG-003", "Mikrofon Wireless", "Elektronik", 2, 2, "Baik", "Lemari Sekretariat", *HARGA_BARANG["BRG-003"]),
+                    ("BRG-004", "Speaker Aktif", "Elektronik", 2, 2, "Baik", "Gudang HMJ", *HARGA_BARANG["BRG-004"]),
+                    ("BRG-005", "Kamera DSLR", "Dokumentasi", 1, 1, "Baik", "Lemari Sekretariat", *HARGA_BARANG["BRG-005"]),
+                    ("BRG-006", "Tripod Kamera", "Dokumentasi", 2, 2, "Baik", "Gudang HMJ", *HARGA_BARANG["BRG-006"]),
+                    ("BRG-007", "Standing Banner", "Perlengkapan Acara", 4, 4, "Baik", "Gudang HMJ", *HARGA_BARANG["BRG-007"]),
+                    ("BRG-008", "Tenda Lipat", "Perlengkapan Acara", 2, 2, "Baik", "Gudang HMJ", *HARGA_BARANG["BRG-008"]),
+                    ("BRG-009", "Kabel Extension", "Elektronik", 3, 3, "Baik", "Gudang HMJ", *HARGA_BARANG["BRG-009"]),
+                    ("BRG-010", "Printer Portable", "Elektronik", 1, 1, "Rusak Ringan", "Lemari Sekretariat", *HARGA_BARANG["BRG-010"]),
                 ],
             )
 
@@ -161,6 +217,97 @@ def verifikasi_login(username, password):
 
 
 # ---------------------------------------------------------------------------
+# Denda dan kas
+# ---------------------------------------------------------------------------
+
+def hitung_denda(kondisi, harga_beli, harga_perbaikan, jumlah=1):
+    """Denda: rusak ringan = biaya perbaikan; rusak berat/hilang = harga baru."""
+    if kondisi == "Rusak Ringan":
+        nilai = harga_perbaikan or 0
+    elif kondisi in ("Rusak Berat", "Hilang"):
+        nilai = harga_beli or 0
+    else:
+        nilai = 0
+    return int(float(nilai) * int(jumlah))
+
+
+def tambah_kas(tanggal, jenis, kategori, jumlah, keterangan="",
+               detail_id=None, barang_id=None):
+    jumlah = int(jumlah)
+    if jumlah <= 0:
+        raise ValueError("Jumlah uang harus lebih dari 0.")
+    with koneksi() as conn:
+        conn.execute(
+            """INSERT INTO kas
+               (tanggal, jenis, kategori, jumlah, keterangan, detail_id, barang_id)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (tanggal, jenis, kategori, jumlah, keterangan.strip(),
+             detail_id, barang_id),
+        )
+
+
+def list_kas(jenis=None, bulan=None):
+    sql = "SELECT * FROM kas WHERE 1 = 1"
+    params = []
+    if jenis:
+        sql += " AND jenis = ?"
+        params.append(jenis)
+    if bulan:
+        sql += " AND substr(tanggal, 1, 7) = ?"
+        params.append(bulan)
+    sql += " ORDER BY tanggal DESC, id DESC"
+    with koneksi() as conn:
+        return conn.execute(sql, params).fetchall()
+
+
+def ringkasan_kas_bulan(bulan=None):
+    bulan = bulan or date.today().strftime("%Y-%m")
+    with koneksi() as conn:
+        row = conn.execute(
+            """SELECT
+                   COALESCE(SUM(CASE WHEN jenis = 'Masuk' THEN jumlah ELSE 0 END), 0) AS masuk,
+                   COALESCE(SUM(CASE WHEN jenis = 'Keluar' THEN jumlah ELSE 0 END), 0) AS keluar
+               FROM kas WHERE substr(tanggal, 1, 7) = ?""",
+            (bulan,),
+        ).fetchone()
+    return {
+        "bulan": bulan,
+        "masuk": int(row["masuk"]),
+        "keluar": int(row["keluar"]),
+        "laba": int(row["masuk"] - row["keluar"]),
+    }
+
+
+def kerugian_barang():
+    """Total nilai kerugian dari barang rusak dan hilang."""
+    with koneksi() as conn:
+        row = conn.execute(
+            """SELECT
+                   COALESCE(SUM(denda), 0) AS total,
+                   COALESCE(SUM(CASE WHEN kondisi_kembali = 'Rusak Ringan'
+                                     THEN denda ELSE 0 END), 0) AS ringan,
+                   COALESCE(SUM(CASE WHEN kondisi_kembali = 'Rusak Berat'
+                                     THEN denda ELSE 0 END), 0) AS berat,
+                   COALESCE(SUM(CASE WHEN kondisi_kembali = 'Hilang'
+                                     THEN denda ELSE 0 END), 0) AS hilang,
+                   SUM(CASE WHEN kondisi_kembali = 'Rusak Ringan' THEN 1 ELSE 0 END) AS jml_ringan,
+                   SUM(CASE WHEN kondisi_kembali = 'Rusak Berat' THEN 1 ELSE 0 END) AS jml_berat,
+                   SUM(CASE WHEN kondisi_kembali = 'Hilang' THEN 1 ELSE 0 END) AS jml_hilang
+               FROM detail_peminjaman
+               WHERE kondisi_kembali <> 'Baik'""",
+        ).fetchone()
+    return {
+        "total": int(row["total"]),
+        "ringan": int(row["ringan"]),
+        "berat": int(row["berat"]),
+        "hilang": int(row["hilang"]),
+        "jml_ringan": int(row["jml_ringan"] or 0),
+        "jml_berat": int(row["jml_berat"] or 0),
+        "jml_hilang": int(row["jml_hilang"] or 0),
+    }
+
+
+# ---------------------------------------------------------------------------
 # Data barang
 # ---------------------------------------------------------------------------
 
@@ -181,21 +328,25 @@ def get_barang(barang_id):
         return conn.execute("SELECT * FROM barang WHERE id = ?", (barang_id,)).fetchone()
 
 
-def tambah_barang(kode, nama, kategori, jumlah_total, kondisi, lokasi):
+def tambah_barang(kode, nama, kategori, jumlah_total, kondisi, lokasi,
+                  harga_beli=0, harga_perbaikan=0):
     with koneksi() as conn:
         try:
             conn.execute(
                 """INSERT INTO barang
-                   (kode, nama, kategori, jumlah_total, jumlah_tersedia, kondisi, lokasi)
-                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                   (kode, nama, kategori, jumlah_total, jumlah_tersedia,
+                    kondisi, lokasi, harga_beli, harga_perbaikan)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (kode.strip(), nama.strip(), kategori.strip(), int(jumlah_total),
-                 int(jumlah_total), kondisi, lokasi.strip()),
+                 int(jumlah_total), kondisi, lokasi.strip(),
+                 int(harga_beli), int(harga_perbaikan)),
             )
         except sqlite3.IntegrityError:
             raise ValueError(f"Kode barang '{kode}' sudah digunakan.")
 
 
-def ubah_barang(barang_id, kode, nama, kategori, jumlah_total, kondisi, lokasi):
+def ubah_barang(barang_id, kode, nama, kategori, jumlah_total, kondisi, lokasi,
+                harga_beli=0, harga_perbaikan=0):
     with koneksi() as conn:
         lama = conn.execute(
             "SELECT jumlah_total, jumlah_tersedia FROM barang WHERE id = ?", (barang_id,)
@@ -212,9 +363,11 @@ def ubah_barang(barang_id, kode, nama, kategori, jumlah_total, kondisi, lokasi):
         try:
             conn.execute(
                 """UPDATE barang SET kode = ?, nama = ?, kategori = ?, jumlah_total = ?,
-                   jumlah_tersedia = ?, kondisi = ?, lokasi = ? WHERE id = ?""",
+                   jumlah_tersedia = ?, kondisi = ?, lokasi = ?,
+                   harga_beli = ?, harga_perbaikan = ? WHERE id = ?""",
                 (kode.strip(), nama.strip(), kategori.strip(), int(jumlah_total),
-                 int(jumlah_total) - sedang_dipinjam, kondisi, lokasi.strip(), barang_id),
+                 int(jumlah_total) - sedang_dipinjam, kondisi, lokasi.strip(),
+                 int(harga_beli), int(harga_perbaikan), barang_id),
             )
         except sqlite3.IntegrityError:
             raise ValueError(f"Kode barang '{kode}' sudah digunakan.")
@@ -406,6 +559,7 @@ def detail_peminjaman(peminjaman_id):
     with koneksi() as conn:
         return conn.execute(
             """SELECT d.*, b.kode, b.nama, b.kategori,
+                      b.harga_beli, b.harga_perbaikan,
                       (d.jumlah - d.jumlah_kembali) AS sisa
                FROM detail_peminjaman d
                JOIN barang b ON b.id = d.barang_id
@@ -433,7 +587,8 @@ def proses_pengembalian(peminjaman_id, tanggal_kembali, items):
                 continue
 
             detail = conn.execute(
-                """SELECT d.*, b.nama FROM detail_peminjaman d
+                """SELECT d.*, b.nama, b.harga_beli, b.harga_perbaikan
+                   FROM detail_peminjaman d
                    JOIN barang b ON b.id = d.barang_id
                    WHERE d.id = ? AND d.peminjaman_id = ?""",
                 (item["detail_id"], peminjaman_id),
@@ -450,6 +605,19 @@ def proses_pengembalian(peminjaman_id, tanggal_kembali, items):
             ada_item = True
             kondisi = item["kondisi"]
             tindak_lanjut = item.get("tindak_lanjut", "").strip()
+            denda = hitung_denda(
+                kondisi, detail["harga_beli"], detail["harga_perbaikan"], jumlah
+            )
+
+            if denda > 0:
+                conn.execute(
+                    """INSERT INTO kas
+                       (tanggal, jenis, kategori, jumlah, keterangan, detail_id, barang_id)
+                       VALUES (?, 'Masuk', 'Denda', ?, ?, ?, ?)""",
+                    (tanggal_kembali, denda,
+                     f"Denda {detail['nama']} ({kondisi}) · Transaksi #{peminjaman_id}",
+                     detail["id"], detail["barang_id"]),
+                )
 
             if kondisi == "Hilang":
                 # Barang hilang: stok total berkurang, tidak menambah stok tersedia.
@@ -473,10 +641,11 @@ def proses_pengembalian(peminjaman_id, tanggal_kembali, items):
                    SET jumlah_kembali = jumlah_kembali + ?,
                        kondisi_kembali = ?,
                        tindak_lanjut = ?,
+                       denda = denda + ?,
                        tanggal_kembali = ?
                    WHERE id = ?""",
                 (jumlah, kondisi, tindak_lanjut or detail["tindak_lanjut"],
-                 tanggal_kembali, detail["id"]),
+                 denda, tanggal_kembali, detail["id"]),
             )
 
         if not ada_item:
@@ -548,7 +717,7 @@ def laporan_inventaris():
             """SELECT kode, nama, kategori, jumlah_total AS total,
                       jumlah_tersedia AS tersedia,
                       (jumlah_total - jumlah_tersedia) AS dipinjam,
-                      kondisi, lokasi
+                      kondisi, lokasi, harga_beli, harga_perbaikan
                FROM barang ORDER BY kode"""
         ).fetchall()
 
@@ -562,7 +731,7 @@ def laporan_transaksi():
                       d.jumlah_kembali AS kembali,
                       (d.jumlah - d.jumlah_kembali) AS sisa,
                       d.kondisi_awal, d.kondisi_kembali,
-                      d.tindak_lanjut, d.tanggal_kembali,
+                      d.tindak_lanjut, d.denda, d.tanggal_kembali,
                       p.tanggal_pinjam, p.batas_kembali, p.tujuan,
                       p.petugas, p.status
                FROM detail_peminjaman d
