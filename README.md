@@ -1,50 +1,120 @@
-# Sistem Peminjaman Barang HMJ Administrasi Bisnis
+# Sistem Peminjaman & Pengembalian Barang HMJ Administrasi Bisnis
 
-Aplikasi sederhana berbasis **Streamlit + SQLite** untuk mengelola inventaris,
-peminjaman, dan pengembalian barang HMJ Administrasi Bisnis Politeknik Negeri
-Semarang. Aplikasi dilindungi dengan **login petugas**.
+Aplikasi berbasis **Streamlit + SQLite** untuk mengelola inventaris, peminjaman,
+pengembalian, kompensasi kerusakan/kehilangan, kas, dan audit trail HMJ
+Administrasi Bisnis Politeknik Negeri Semarang.
+
+Aplikasi mendukung **3 role** dengan hak akses berbeda, alur persetujuan
+pengajuan, serta dashboard 4 KPI. Seluruh pembatasan role diterapkan di
+**backend** (`db.py`) dan juga di tampilan (`app.py`), bukan hanya menyembunyikan
+menu.
+
+## Role dan Hak Akses
+
+| Role | Cakupan utama |
+|---|---|
+| **Admin / Pengurus HMJ** | Akses penuh: kelola akun & role, barang, peminjam, menyetujui/menolak pengajuan, menyetujui kompensasi, kas, laporan, dan audit trail. |
+| **Petugas Inventaris** | Kelola barang & stok, data peminjam, memeriksa pengajuan, mencatat penyerahan/pengembalian, mencatat kerusakan, kas masuk/keluar, riwayat, dan laporan. Tidak dapat menyetujui pengajuan, mengelola akun, atau melihat audit. |
+| **Peminjam / Mahasiswa AB** | Melihat barang tersedia, mengajukan peminjaman untuk dirinya sendiri, memantau status pengajuan, melaporkan kerusakan/kehilangan, dan melihat riwayat miliknya. |
+
+### 22 Tindakan Utama dan Matriks Hak Akses
+
+| No | Tindakan | Admin | Petugas | Peminjam |
+|---|---|---|---|---|
+| 1 | Login dan logout | ✓ | ✓ | ✓ |
+| 2 | Melihat dashboard sesuai hak akses | ✓ | ✓ | ✓ |
+| 3 | Mengelola akun pengguna dan role | ✓ | – | – |
+| 4 | Menambah data barang | ✓ | ✓ | – |
+| 5 | Mengubah data barang | ✓ | ✓ | – |
+| 6 | Melihat data dan ketersediaan barang | ✓ | ✓ | ✓ |
+| 7 | Memperbarui jumlah stok | ✓ | ✓ | – |
+| 8 | Mengajukan peminjaman | ✓ | – | ✓ |
+| 9 | Melihat status pengajuan | ✓ | ✓ | ✓ |
+| 10 | Memeriksa pengajuan peminjaman | ✓ | ✓ | – |
+| 11 | Menyetujui atau menolak pengajuan | ✓ | – | – |
+| 12 | Mencatat penyerahan barang | ✓ | ✓ | – |
+| 13 | Mencatat pengembalian barang | ✓ | ✓ | – |
+| 14 | Memeriksa dan memperbarui kondisi barang | ✓ | ✓ | – |
+| 15 | Mencatat keterlambatan pengembalian | ✓ | ✓ | – |
+| 16 | Mencatat kerusakan atau kehilangan | ✓ | ✓ | ✓ |
+| 17 | Menentukan dan menyetujui kompensasi | ✓ | – | – |
+| 18 | Mencatat pembayaran kompensasi atau kas masuk | ✓ | ✓ | – |
+| 19 | Mencatat biaya perbaikan atau pembelian pengganti | ✓ | ✓ | – |
+| 20 | Melihat riwayat transaksi | ✓ | ✓ | ✓ (milik sendiri) |
+| 21 | Melihat dan mencetak laporan inventaris serta keuangan | ✓ | ✓ | – |
+| 22 | Melihat audit trail / riwayat aktivitas internal | ✓ | – | – |
+
+Matriks ini juga dapat dilihat langsung di aplikasi pada menu
+**🔐 Akun & Role → 🧭 Matriks Hak Akses**.
 
 ## Fitur
 
-- Login petugas/pengurus HMJ sebelum mengakses aplikasi.
-- Dashboard dengan 4 KPI: peminjaman dalam proses, omzet bulan ini, laba bersih
-  bulan ini, dan kerugian barang (rusak + hilang).
-- Pengelolaan data barang: kode, nama, kategori, jumlah, kondisi, lokasi,
-  **harga beli barang baru**, dan **biaya perbaikan**.
-- Pengelolaan data peminjam: nama, NIM, kelas/prodi, kontak.
-- Pencatatan peminjaman dengan beberapa barang dalam satu transaksi.
-- Pencatatan pengembalian beserta jumlah, kondisi, tindak lanjut, dan denda.
-- **Denda otomatis**: rusak ringan = biaya perbaikan; rusak berat/hilang =
-  harga beli barang baru. Denda dicatat sebagai uang masuk.
-- Pencatatan seluruh pergerakan uang masuk/keluar (kas): denda, donasi,
-  pembelian barang, dan perbaikan barang.
-- Stok tersedia otomatis berkurang saat dipinjam dan bertambah saat kembali.
-- Penandaan transaksi terlambat dan perhitungan kerugian barang.
-- Riwayat transaksi dan riwayat kas dengan filter (unduh CSV).
-- Laporan inventaris, transaksi terlambat, riwayat peminjaman, dan arus kas.
+- **Login 3 role** dengan password di-hash PBKDF2 + salt, session per pengguna,
+  dan logout yang tercatat di audit.
+- **Dashboard 4 KPI** untuk Admin/Petugas:
+  1. Peminjaman dalam Proses
+  2. Total Omzet dan Laba Bersih Bulan Ini
+  3. Kerugian Barang Rusak
+  4. Kerugian Barang Hilang
+- Dashboard tambahan: grafik aktivitas peminjaman 30 hari, transaksi terbaru,
+  barang mendekati batas, keterlambatan, ringkasan kondisi inventaris, dan stok
+  barang. Semua data diambil dari database.
+- **Dashboard khusus peminjam**: pengajuan menunggu, sedang dipinjam, terlambat,
+  total riwayat, serta daftar barang tersedia.
+- **Inventaris**: kode, nama, kategori, stok total/tersedia, kondisi, lokasi,
+  harga barang baru, dan estimasi biaya perbaikan.
+- **Alur pengajuan berjenjang**:
+  `Menunggu` → Admin/Pengurus menyetujui atau menolak → Petugas menyerahkan
+  (stok berkurang) → Petugas mencatat pengembalian.
+- **Stok otomatis**: berkurang saat barang diserahkan; bertambah saat kembali
+  layak. Barang rusak/hilang berstatus sendiri dan **tidak** dihitung sebagai
+  stok tersedia.
+- **Kondisi & kerusakan**: Baik, Rusak Ringan, Rusak Sedang, Rusak Berat, Rusak
+  Tidak Dapat Diperbaiki, dan Hilang. Laporan memuat identitas peminjam, barang,
+  jenis kerusakan, bukti, estimasi biaya, nilai kompensasi, dan status
+  penyelesaian.
+- **Kompensasi** wajib disetujui Admin/Pengurus sebelum dibayar. Pembayaran baru
+  dicatat sebagai **kas masuk** saat benar-benar diterima.
+- **Kas** mencatat tanggal, nominal, keterangan, petugas, dan bukti. Rumus:
+  `Selisih Bersih Kas = Total Kas Masuk - Total Kas Keluar`.
+- **Audit trail** mencatat login/logout, perubahan barang & stok, peminjaman,
+  pengembalian, kondisi, kerusakan/hilang, kompensasi, kas, dan status transaksi.
+  Audit hanya bisa ditambah dan dibaca, tidak memiliki fitur hapus/ubah.
+- **Riwayat & laporan** dengan filter dan unduh CSV: inventaris, transaksi
+  terlambat, riwayat peminjaman, arus kas, dan kerusakan.
+- **Pengelolaan akun & role** oleh Admin, termasuk menghubungkan akun peminjam ke
+  data peminjam.
 
-## Aturan Denda & Pencatatan Uang
+## Aturan Kompensasi
 
-| Kondisi Barang | Dasar Denda | Pencatatan Kas |
+| Jenis Kerusakan | Dasar Kompensasi | Pencatatan |
 |---|---|---|
-| Baik | Tidak ada denda | - |
-| Rusak Ringan | Biaya perbaikan barang | Uang masuk (denda) |
-| Rusak Berat | Harga beli barang baru | Uang masuk (denda) |
-| Hilang | Harga beli barang baru | Uang masuk (denda) |
+| Rusak Ringan | Biaya perbaikan | Menunggu persetujuan Admin |
+| Rusak Sedang | Biaya servis + komponen pengganti | Menunggu persetujuan Admin |
+| Rusak Berat | Estimasi perbaikan yang disetujui | Menunggu persetujuan Admin |
+| Rusak Tidak Dapat Diperbaiki | Harga barang baru yang setara | Menunggu persetujuan Admin |
+| Hilang | Harga penggantian barang baru yang setara | Menunggu persetujuan Admin |
 
-Pembelian barang baru dan biaya perbaikan dicatat manual sebagai **uang keluar**
-melalui menu **💰 Keuangan → Catat Transaksi**. Semua transaksi kas bisa dilihat
-dan diunduh pada menu yang sama atau pada tab **Arus Kas & Denda** di Laporan.
+Nilai kerugian **tidak otomatis** menjadi kas keluar. Kas keluar hanya dicatat
+jika HMJ benar-benar mengeluarkan uang untuk servis, pembelian pengganti,
+komponen, atau perawatan.
 
-## Akun Login Bawaan
+## Akun Contoh
 
-| Username | Password |
-|---|---|
-| `admin` | `admin123` |
+Akun dibuat otomatis saat database pertama kali dijalankan.
 
-Akun dibuat otomatis saat database pertama kali dijalankan. Untuk deployment
-publik, ganti kredensial lewat **Streamlit Secrets** (lihat bagian Deploy)
-sebelum aplikasi pertama kali dijalankan.
+| Role | Username | Password |
+|---|---|---|
+| Admin/Pengurus | `admin` | `admin123` |
+| Petugas Inventaris | `petugas` | `petugas123` |
+| Peminjam | `3.51.25.1.01`, `3.51.25.1.06`, `3.51.25.1.13`, atau `peminjam` | `peminjam123` |
+
+Akun Admin dapat diganti melalui **Streamlit Secrets** (`ADMIN_USERNAME` /
+`ADMIN_PASSWORD`). Akun peminjam otomatis dibuat untuk setiap data peminjam,
+dengan username = NIM.
+
+> Untuk deployment publik, ganti password bawaan melalui Streamlit Secrets
+> sebelum aplikasi pertama kali dijalankan.
 
 ## Cara Menjalankan
 
@@ -69,18 +139,46 @@ Tanpa mengaktifkan venv:
 
 Aplikasi akan terbuka di `http://localhost:8501`.
 
+## Alur Penggunaan Singkat
+
+1. **Peminjam** login → menu **Ajukan Peminjaman** → pilih barang, tanggal, dan
+   tujuan → kirim pengajuan (status `Menunggu`).
+2. **Admin/Pengurus** login → menu **Pengajuan** → periksa → setujui/tolak.
+3. **Petugas** login → menu **Penyerahan** → serahkan barang (stok berkurang).
+4. **Petugas** mencatat **Pengembalian** beserta kondisi barang. Jika rusak/hilang,
+   laporan kompensasi dibuat dengan status `Menunggu Persetujuan`.
+5. **Admin/Pengurus** membuka menu **Kompensasi** → menentukan nilai final →
+   setujui → catat pembayaran (masuk sebagai kas masuk).
+6. **Petugas/Admin** mencatat biaya perbaikan/pembelian di menu **Keuangan**
+   sebagai kas keluar bila uang benar-benar dikeluarkan.
+7. **Admin** memantau seluruh aktivitas di **Audit Trail**.
+
 ## Struktur File
 
 | File | Keterangan |
 |---|---|
-| `app.py` | Tampilan, login, dan navigasi Streamlit |
-| `db.py` | Skema SQLite dan logika data |
-| `data_hmj.db` | Database (dibuat otomatis saat pertama dijalankan) |
-| `requirements.txt` | Dependensi Python |
+| `app.py` | Tampilan Streamlit, login, navigasi per role, dan semua halaman |
+| `db.py` | Skema SQLite, migrasi aman, hak akses backend, alur transaksi, kas, audit |
+| `data_hmj.db` | Database (dibuat otomatis / dimigrasi saat aplikasi dijalankan) |
+| `requirements.txt` | Dependensi Python (`streamlit`, `pandas`) |
+| `runtime.txt` | Versi Python untuk deployment |
+| `.streamlit/secrets.toml.example` | Contoh secrets akun admin |
+
+## Migrasi Database Lama
+
+`db.init_db()` berjalan otomatis saat aplikasi dimulai. Fungsi ini:
+
+- membuat tabel baru bila belum ada (`kerusakan`, `audit`, dll.);
+- menambah kolom baru pada tabel lama tanpa menghapus data;
+- mengisi akun Admin/Petugas/Peminjam bila belum ada;
+- menjaga data barang, peminjam, dan transaksi yang sudah ada.
+
+Database lama tetap dapat digunakan. Tetap disarankan mencadangkan
+`data_hmj.db` sebelum menjalankan versi baru.
 
 ## Deploy ke Streamlit Community Cloud
 
-1. Buat repository baru di GitHub, lalu unggah folder ini (tanpa `.venv` dan
+1. Buat repository di GitHub, lalu unggah folder ini (tanpa `.venv` dan
    `data_hmj.db`, keduanya sudah masuk `.gitignore`).
 2. Buka [share.streamlit.io](https://share.streamlit.io), login dengan GitHub,
    lalu klik **Create app**.
@@ -94,21 +192,21 @@ Aplikasi akan terbuka di `http://localhost:8501`.
 
    Salin contohnya dari `.streamlit/secrets.toml.example`.
 5. Klik **Deploy**. Setelah selesai, aplikasi mendapat URL publik
-   `https://nama-app.streamlit.app` yang bisa dibuka siapa saja.
+   `https://nama-app.streamlit.app`.
 
 ### Penting: penyimpanan data
 
-Streamlit Community Cloud memakai filesystem sementara. File `data_hmj.db`
-bisa kembali ke data awal ketika aplikasi tidur, restart, atau di-redeploy.
-Untuk demo/tugas ini biasanya cukup. Jika data harus permanen, gunakan
-database eksternal (misalnya Supabase/PostgreSQL) atau platform dengan
-persistent disk.
+Streamlit Community Cloud memakai filesystem sementara. File `data_hmj.db` bisa
+kembali ke data awal ketika aplikasi tidur, restart, atau di-redeploy. Untuk
+demo/tugas ini biasanya cukup. Jika data harus permanen, gunakan database
+eksternal (misalnya Supabase/PostgreSQL) atau platform dengan persistent disk.
 
 ## Catatan
 
 - Database otomatis dibuat dan diisi contoh barang/peminjam saat aplikasi
   pertama kali dijalankan.
 - Untuk mengulang dari data kosong, hentikan aplikasi lalu hapus
-  `data_hmj.db` (akun `admin` akan dibuat ulang).
+  `data_hmj.db` (akun akan dibuat ulang).
 - Barang/peminjam yang sudah dipakai dalam transaksi tidak dapat dihapus agar
   riwayat tetap utuh.
+- Audit trail tidak menyediakan fungsi hapus/ubah, termasuk bagi Admin.
