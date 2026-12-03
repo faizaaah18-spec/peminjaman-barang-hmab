@@ -733,6 +733,20 @@ def estimasi_kompensasi(jenis, harga_beli, harga_perbaikan, jumlah=1):
     return int(nilai * max(int(jumlah), 1))
 
 
+DASAR_KOMPENSASI = {
+    "Rusak Ringan": "Biaya perbaikan",
+    "Rusak Sedang": "1,5 × biaya perbaikan (servis + komponen)",
+    "Rusak Berat": "2 × biaya perbaikan, maksimal harga barang baru",
+    "Rusak Tidak Dapat Diperbaiki": "Harga barang baru",
+    "Hilang": "Harga barang baru",
+}
+
+
+def dasar_kompensasi(jenis):
+    """Penjelasan dasar perhitungan kompensasi untuk ditampilkan di UI."""
+    return DASAR_KOMPENSASI.get(jenis, "Tidak ada kompensasi")
+
+
 def hitung_denda(kondisi, harga_beli, harga_perbaikan, jumlah=1):
     """Nama lama dipertahankan agar kompatibel dengan fitur sebelumnya."""
     return estimasi_kompensasi(kondisi, harga_beli, harga_perbaikan, jumlah)

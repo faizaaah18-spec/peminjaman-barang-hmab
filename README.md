@@ -73,8 +73,10 @@ Matriks ini juga dapat dilihat langsung di aplikasi pada menu
   Tidak Dapat Diperbaiki, dan Hilang. Laporan memuat identitas peminjam, barang,
   jenis kerusakan, bukti, estimasi biaya, nilai kompensasi, dan status
   penyelesaian.
-- **Kompensasi** wajib disetujui Admin/Pengurus sebelum dibayar. Pembayaran baru
-  dicatat sebagai **kas masuk** saat benar-benar diterima.
+- **Kompensasi otomatis**: nominal langsung dihitung dari data barang (harga
+  barang baru dan biaya perbaikan) saat barang rusak/hilang dicatat, tanpa perlu
+  mengisi nominal manual. Admin/Pengurus tetap wajib menyetujui sebelum dibayar.
+  Pembayaran baru dicatat sebagai **kas masuk** saat benar-benar diterima.
 - **Kas** mencatat tanggal, nominal, keterangan, petugas, dan bukti. Rumus:
   `Selisih Bersih Kas = Total Kas Masuk - Total Kas Keluar`.
 - **Audit trail** mencatat login/logout, perubahan barang & stok, peminjaman,
@@ -85,15 +87,25 @@ Matriks ini juga dapat dilihat langsung di aplikasi pada menu
 - **Pengelolaan akun & role** oleh Admin, termasuk menghubungkan akun peminjam ke
   data peminjam.
 
-## Aturan Kompensasi
+## Aturan Kompensasi Otomatis
 
-| Jenis Kerusakan | Dasar Kompensasi | Pencatatan |
+Nominal kompensasi **langsung muncul otomatis** ketika barang rusak atau hilang
+dicatat. Perhitungan memakai data yang sudah tersimpan pada barang, lalu
+dikalikan jumlah unit yang terdampak.
+
+| Jenis Kerusakan | Rumus Otomatis | Pencatatan |
 |---|---|---|
 | Rusak Ringan | Biaya perbaikan | Menunggu persetujuan Admin |
-| Rusak Sedang | Biaya servis + komponen pengganti | Menunggu persetujuan Admin |
-| Rusak Berat | Estimasi perbaikan yang disetujui | Menunggu persetujuan Admin |
-| Rusak Tidak Dapat Diperbaiki | Harga barang baru yang setara | Menunggu persetujuan Admin |
-| Hilang | Harga penggantian barang baru yang setara | Menunggu persetujuan Admin |
+| Rusak Sedang | 1,5 × biaya perbaikan (servis + komponen) | Menunggu persetujuan Admin |
+| Rusak Berat | 2 × biaya perbaikan, maksimal harga barang baru | Menunggu persetujuan Admin |
+| Rusak Tidak Dapat Diperbaiki | Harga barang baru | Menunggu persetujuan Admin |
+| Hilang | Harga barang baru | Menunggu persetujuan Admin |
+
+`Total kompensasi = nilai per unit × jumlah unit terdampak`
+
+Jika harga barang atau biaya perbaikan masih `Rp 0`, lengkapi dulu data barang
+di menu **Data Barang** agar nominal otomatis terisi. Admin/Pengurus hanya
+menyetujui atau menolak nominal tersebut; tidak perlu mengetik ulang.
 
 Nilai kerugian **tidak otomatis** menjadi kas keluar. Kas keluar hanya dicatat
 jika HMJ benar-benar mengeluarkan uang untuk servis, pembelian pengganti,
@@ -147,8 +159,8 @@ Aplikasi akan terbuka di `http://localhost:8501`.
 3. **Petugas** login → menu **Penyerahan** → serahkan barang (stok berkurang).
 4. **Petugas** mencatat **Pengembalian** beserta kondisi barang. Jika rusak/hilang,
    laporan kompensasi dibuat dengan status `Menunggu Persetujuan`.
-5. **Admin/Pengurus** membuka menu **Kompensasi** → menentukan nilai final →
-   setujui → catat pembayaran (masuk sebagai kas masuk).
+5. **Admin/Pengurus** membuka menu **Kompensasi** → nominal otomatis sudah
+   terisi dari data barang → setujui → catat pembayaran (masuk sebagai kas masuk).
 6. **Petugas/Admin** mencatat biaya perbaikan/pembelian di menu **Keuangan**
    sebagai kas keluar bila uang benar-benar dikeluarkan.
 7. **Admin** memantau seluruh aktivitas di **Audit Trail**.

@@ -1050,8 +1050,11 @@ def halaman_pengembalian():
             kondisi, d["harga_beli"], d["harga_perbaikan"], qty
         )
         st.caption(
-            f"💸 Estimasi kompensasi: **{rupiah(estimasi)}** · "
-            "wajib disetujui Admin/Pengurus sebelum menjadi kas masuk."
+            f"💸 Kompensasi otomatis: **{rupiah(estimasi)}** · dasar: "
+            f"{db.dasar_kompensasi(kondisi)} · harga baru "
+            f"{rupiah(d['harga_beli'])} · biaya perbaikan "
+            f"{rupiah(d['harga_perbaikan'])} · {qty} unit. "
+            "Wajib disetujui Admin/Pengurus sebelum menjadi kas masuk."
         )
         hasil[d["id"]] = {
             "jumlah": qty, "kondisi": kondisi, "tindak_lanjut": tindak,
@@ -1167,12 +1170,16 @@ def halaman_kerusakan():
                               else int(d["jumlah"]), 1),
                     step=1, key="lapor_qty",
                 )
-                default_estimasi = db.estimasi_kompensasi(
+                kompensasi = db.estimasi_kompensasi(
                     jenis, d["harga_beli"], d["harga_perbaikan"], qty
                 )
-                estimasi = st.number_input(
-                    "Estimasi biaya / kompensasi (Rp)", min_value=0,
-                    value=int(default_estimasi), step=25000, key="lapor_estimasi",
+                st.metric("Kompensasi otomatis", rupiah(kompensasi))
+                st.caption(
+                    f"Dihitung otomatis dari data barang **{d['kode']} — "
+                    f"{d['nama']}** · dasar: {db.dasar_kompensasi(jenis)} · "
+                    f"harga baru {rupiah(d['harga_beli'])} · biaya perbaikan "
+                    f"{rupiah(d['harga_perbaikan'])} · {qty} unit. "
+                    "Nominal ini tersimpan otomatis, tidak perlu diisi manual."
                 )
                 keterangan = st.text_area(
                     "Keterangan kerusakan / kehilangan *", key="lapor_ket"
@@ -1188,7 +1195,7 @@ def halaman_kerusakan():
                             db.lapor_kerusakan(
                                 pilihan, detail_id, jenis,
                                 keterangan=keterangan, bukti=bukti,
-                                estimasi_biaya=estimasi, pengguna=user,
+                                estimasi_biaya=kompensasi, pengguna=user,
                             )
                             flash("Laporan kerusakan berhasil dicatat.")
                             st.rerun()
@@ -1231,7 +1238,8 @@ def halaman_kompensasi():
     user = pengguna()
     st.header("💸 Persetujuan Kompensasi")
     st.caption(
-        "Tentukan nilai final, setujui, lalu catat pembayaran kompensasi. "
+        "Nominal kompensasi dihitung otomatis dari data barang (harga baru / "
+        "biaya perbaikan). Admin/Pengurus cukup menyetujui atau menolak. "
         "Kas masuk hanya tercatat saat pembayaran benar-benar diterima."
     )
 
@@ -1246,8 +1254,7 @@ def halaman_kompensasi():
         else:
             df = ke_dataframe(rows)
             df["Tanggal"] = df["tanggal"].map(tanggal_indo)
-            df["Estimasi"] = df["estimasi_biaya"].map(rupiah)
-            df["Usulan"] = df["nilai_kompensasi"].map(rupiah)
+            df["Kompensasi Otomatis"] = df["nilai_kompensasi"].map(rupiah)
             df = df.rename(columns={
                 "id": "ID", "peminjam": "Peminjam", "nim": "NIM",
                 "kode": "Kode", "barang": "Barang", "jenis": "Jenis",
@@ -1255,7 +1262,7 @@ def halaman_kompensasi():
             })
             st.dataframe(
                 df[["ID", "Tanggal", "Peminjam", "NIM", "Kode", "Barang",
-                    "Jenis", "Estimasi", "Usulan", "Status", "Keterangan"]],
+                    "Jenis", "Kompensasi Otomatis", "Status", "Keterangan"]],
                 hide_index=True,
             )
             opsi = {
@@ -1268,11 +1275,16 @@ def halaman_kompensasi():
                 key="kompensasi_pilih",
             )
             data = next(r for r in rows if r["id"] == pilihan)
-            nilai = st.number_input(
-                "Nilai kompensasi final (Rp)", min_value=0,
-                value=int(data["nilai_kompensasi"]), step=25000,
-                key="kompensasi_nilai",
-            )
+            nilai = int(data["nilai_kompensasi"])
+            barang = db.get_barang(data["barang_id"])
+            st.metric("Kompensasi otomatis", rupiah(nilai))
+            if barang is not None:
+                st.caption(
+                    f"Dasar: {db.dasar_kompensasi(data['jenis'])} · harga baru "
+                    f"{rupiah(barang['harga_beli'])} · biaya perbaikan "
+                    f"{rupiah(barang['harga_perbaikan'])}. Nominal tidak perlu "
+                    "diisi manual."
+                )
             catatan = st.text_input("Catatan persetujuan", key="kompensasi_catatan")
             c1, c2 = st.columns(2)
             if c1.button("✅ Setujui Kompensasi", type="primary",
