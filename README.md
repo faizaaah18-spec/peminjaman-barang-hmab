@@ -51,16 +51,16 @@ Matriks ini juga dapat dilihat langsung di aplikasi pada menu
 
 - **Login 3 role** dengan password di-hash PBKDF2 + salt, session per pengguna,
   dan logout yang tercatat di audit.
-- **Dashboard 4 KPI** untuk Admin/Petugas:
-  1. Peminjaman dalam Proses
-  2. Total Omzet dan Laba Bersih Bulan Ini
-  3. Kerugian Barang Rusak
-  4. Kerugian Barang Hilang
-- Dashboard tambahan: grafik aktivitas peminjaman 30 hari, transaksi terbaru,
-  barang mendekati batas, keterlambatan, ringkasan kondisi inventaris, dan stok
-  barang. Semua data diambil dari database.
-- **Dashboard khusus peminjam**: pengajuan menunggu, sedang dipinjam, terlambat,
-  total riwayat, serta daftar barang tersedia.
+- **Dashboard Admin/Petugas** dengan urutan bernomor agar mudah dipahami:
+  1. **Ringkasan Utama** — 4 KPI: peminjaman dalam proses, omzet & laba bersih
+     bulan ini, kerugian barang rusak, dan kerugian barang hilang.
+  2. **Perlu Tindakan** — pengajuan menunggu persetujuan, transaksi terlambat,
+     dan transaksi yang mendekati batas (≤ 3 hari), lengkap dengan tab rincian.
+  3. **Aktivitas Peminjaman** — grafik 30 hari terakhir dan transaksi terbaru.
+  4. **Kondisi & Stok Inventaris** — ringkasan kondisi dan stok barang tersedia.
+  5. **Keuangan Bulan Ini** — kas masuk, kas keluar, dan selisih bersih.
+- **Dashboard khusus peminjam** juga bernomor: 1) Ringkasan Saya,
+  2) Peminjaman Aktif Saya, 3) Status Pengajuan Terbaru, 4) Barang Tersedia.
 - **Inventaris**: kode, nama, kategori, stok total/tersedia, kondisi, lokasi,
   harga barang baru, dan estimasi biaya perbaikan.
 - **Alur pengajuan berjenjang**:

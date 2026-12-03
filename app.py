@@ -240,6 +240,7 @@ def dashboard_peminjam(user):
     menunggu = [l for l in loans if l["status_tampil"] == "Menunggu Persetujuan"]
     terlambat = [l for l in loans if l["status_tampil"] == "Terlambat"]
 
+    st.subheader("1. Ringkasan Saya")
     kolom = st.columns(4)
     kolom[0].metric("Pengajuan Menunggu", len(menunggu))
     kolom[1].metric("Sedang Dipinjam", len(aktif))
@@ -251,13 +252,16 @@ def dashboard_peminjam(user):
     else:
         st.info("✅ Tidak ada keterlambatan pada peminjaman Anda.")
 
-    st.subheader("Peminjaman Aktif Saya")
+    st.divider()
+    st.subheader("2. Peminjaman Aktif Saya")
     tabel_transaksi(aktif)
 
-    st.subheader("Status Pengajuan Terbaru")
+    st.divider()
+    st.subheader("3. Status Pengajuan Terbaru")
     tabel_transaksi(loans[:5])
 
-    st.subheader("Barang Tersedia")
+    st.divider()
+    st.subheader("4. Barang Tersedia")
     rows = [b for b in db.list_barang() if b["jumlah_tersedia"] > 0]
     if not rows:
         st.caption("Belum ada barang dengan stok tersedia.")
@@ -281,12 +285,30 @@ def halaman_dashboard():
         return
 
     st.header("🏠 Dashboard")
-    st.caption("Ringkasan inventaris, transaksi, dan keuangan HMJ Administrasi Bisnis.")
+    st.caption(
+        "Urutan informasi: ringkasan KPI → perlu tindakan → aktivitas → "
+        "inventaris → keuangan."
+    )
 
     s = db.statistik()
     keu = db.ringkasan_kas_bulan()
     rugi = db.kerugian_barang()
 
+    with st.expander("ℹ️ Cara membaca dashboard"):
+        st.markdown(
+            """
+            1. **Ringkasan Utama** — 4 KPI utama: peminjaman dalam proses,
+               omzet & laba bersih bulan ini, serta kerugian barang rusak/hilang.
+            2. **Perlu Tindakan** — pengajuan yang menunggu persetujuan,
+               transaksi terlambat, dan transaksi yang mendekati batas.
+            3. **Aktivitas Peminjaman** — grafik 30 hari dan transaksi terbaru.
+            4. **Kondisi & Stok Inventaris** — kondisi barang dan stok tersedia.
+            5. **Keuangan Bulan Ini** — kas masuk, kas keluar, dan selisih bersih.
+            """
+        )
+
+    # 1. Ringkasan utama ---------------------------------------------------
+    st.subheader("1. Ringkasan Utama")
     kolom = st.columns(4)
     kolom[0].metric(
         "Peminjaman dalam Proses", s["transaksi_berjalan"],
@@ -302,21 +324,74 @@ def halaman_dashboard():
         st.metric("Kerugian Barang Hilang", rupiah(rugi["hilang"]))
         st.caption(f"{rugi['jml_hilang']} laporan kehilangan")
 
-    if s["pengajuan_menunggu"]:
+    # 2. Perlu tindakan ----------------------------------------------------
+    st.divider()
+    st.subheader("2. Perlu Tindakan")
+    menunggu_rows = db.list_pengajuan(["Menunggu Persetujuan"], pengguna=user)
+    telat = db.list_peminjaman(["Terlambat"], pengguna=user)
+    dekat = db.mendekati_batas(3)
+
+    k1, k2, k3 = st.columns(3)
+    k1.metric("Menunggu Persetujuan", len(menunggu_rows))
+    k2.metric("Terlambat", len(telat))
+    k3.metric("Mendekati Batas (≤ 3 hari)", len(dekat))
+
+    if menunggu_rows:
         st.warning(
-            f"📥 Ada **{s['pengajuan_menunggu']} pengajuan** yang menunggu "
+            f"📥 Ada **{len(menunggu_rows)} pengajuan** yang menunggu "
             "persetujuan Admin/Pengurus."
         )
-
-    if s["terlambat"]:
+    if telat:
         st.warning(
-            f"⚠️ Ada **{s['terlambat']} transaksi** yang melewati batas waktu "
+            f"⚠️ Ada **{len(telat)} transaksi** yang melewati batas waktu "
             "pengembalian. Segera tindak lanjuti."
         )
     else:
-        st.info("✅ Tidak ada transaksi yang terlambat.")
+        st.success("✅ Tidak ada transaksi yang terlambat.")
+    if dekat:
+        st.info(
+            f"⏰ Ada **{len(dekat)} transaksi** yang mendekati batas "
+            "pengembalian (≤ 3 hari)."
+        )
 
-    st.subheader("Grafik Aktivitas Peminjaman (30 Hari)")
+    tab_menunggu, tab_telat, tab_dekat = st.tabs([
+        f"⏳ Menunggu Persetujuan ({len(menunggu_rows)})",
+        f"⚠️ Terlambat ({len(telat)})",
+        f"⏰ Mendekati Batas ({len(dekat)})",
+    ])
+    with tab_menunggu:
+        if not menunggu_rows:
+            st.caption("Tidak ada pengajuan yang menunggu persetujuan.")
+        else:
+            tabel_transaksi(menunggu_rows)
+    with tab_telat:
+        if not telat:
+            st.caption("Tidak ada keterlambatan.")
+        else:
+            df = ke_dataframe(telat)[["id", "nama", "nim", "batas_kembali",
+                                      "hari_terlambat"]]
+            df = df.rename(columns={
+                "id": "ID", "nama": "Peminjam", "nim": "NIM",
+                "batas_kembali": "Batas Kembali",
+                "hari_terlambat": "Hari Terlambat",
+            })
+            df = format_tanggal(df, ["Batas Kembali"])
+            st.dataframe(df, hide_index=True)
+    with tab_dekat:
+        if not dekat:
+            st.caption("Tidak ada transaksi yang mendekati batas.")
+        else:
+            df = ke_dataframe(dekat).rename(columns={
+                "id": "ID", "batas_kembali": "Batas Kembali",
+                "nama": "Peminjam", "nim": "NIM", "sisa_barang": "Sisa",
+            })
+            df = format_tanggal(df, ["Batas Kembali"])
+            st.dataframe(df, hide_index=True)
+
+    # 3. Aktivitas peminjaman ---------------------------------------------
+    st.divider()
+    st.subheader("3. Aktivitas Peminjaman")
+    st.markdown("**Grafik 30 Hari Terakhir**")
     aktivitas = db.aktivitas_peminjaman(30)
     if not aktivitas:
         st.caption("Belum ada aktivitas peminjaman dalam 30 hari terakhir.")
@@ -324,7 +399,7 @@ def halaman_dashboard():
         df_akt = ke_dataframe(aktivitas).set_index("tanggal")
         st.bar_chart(df_akt)
 
-    st.subheader("Transaksi Terbaru")
+    st.markdown("**Transaksi Terbaru**")
     terbaru = db.transaksi_terbaru(6)
     if not terbaru:
         st.caption("Belum ada transaksi.")
@@ -348,36 +423,10 @@ def halaman_dashboard():
             hide_index=True,
         )
 
-    kiri, kanan = st.columns(2)
-    with kiri:
-        st.subheader("Mendekati Batas Pengembalian")
-        dekat = db.mendekati_batas(3)
-        if not dekat:
-            st.caption("Tidak ada transaksi yang mendekati batas.")
-        else:
-            df = ke_dataframe(dekat).rename(columns={
-                "id": "ID", "batas_kembali": "Batas Kembali",
-                "nama": "Peminjam", "nim": "NIM", "sisa_barang": "Sisa",
-            })
-            df = format_tanggal(df, ["Batas Kembali"])
-            st.dataframe(df, hide_index=True)
-    with kanan:
-        st.subheader("Keterlambatan Pengembalian")
-        telat = db.list_peminjaman(["Terlambat"], pengguna=user)
-        if not telat:
-            st.caption("Tidak ada keterlambatan.")
-        else:
-            df = ke_dataframe(telat)[["id", "nama", "nim", "batas_kembali",
-                                       "hari_terlambat"]]
-            df = df.rename(columns={
-                "id": "ID", "nama": "Peminjam", "nim": "NIM",
-                "batas_kembali": "Batas Kembali",
-                "hari_terlambat": "Hari Terlambat",
-            })
-            df = format_tanggal(df, ["Batas Kembali"])
-            st.dataframe(df, hide_index=True)
-
-    st.subheader("Ringkasan Kondisi Inventaris")
+    # 4. Inventaris --------------------------------------------------------
+    st.divider()
+    st.subheader("4. Kondisi & Stok Inventaris")
+    st.markdown("**Ringkasan Kondisi**")
     kondisi = db.ringkasan_kondisi()
     if not kondisi:
         st.caption("Belum ada data inventaris.")
@@ -392,7 +441,7 @@ def halaman_dashboard():
         with kanan:
             st.dataframe(df_kondisi, hide_index=True)
 
-    st.subheader("Stok Barang")
+    st.markdown("**Stok Barang**")
     barang = db.list_barang()
     if not barang:
         st.caption("Belum ada data barang.")
@@ -406,8 +455,17 @@ def halaman_dashboard():
         })
         st.dataframe(df, hide_index=True)
 
+    # 5. Keuangan ----------------------------------------------------------
     if db.bisa(user, "lihat_laporan"):
-        st.subheader("Arus Kas Bulan Ini")
+        st.divider()
+        st.subheader("5. Keuangan Bulan Ini")
+        c1, c2, c3 = st.columns(3)
+        c1.metric("Kas Masuk", rupiah(keu["masuk"]))
+        c2.metric("Kas Keluar", rupiah(keu["keluar"]))
+        c3.metric("Selisih Bersih", rupiah(keu["selisih"]))
+        st.caption(
+            "Rumus: **Selisih Bersih Kas = Total Kas Masuk - Total Kas Keluar**."
+        )
         kas_bulan_ini = db.list_kas(bulan=keu["bulan"], pengguna=user)
         if not kas_bulan_ini:
             st.caption("Belum ada pencatatan uang masuk/keluar bulan ini.")
