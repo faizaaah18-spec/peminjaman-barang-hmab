@@ -2030,8 +2030,8 @@ MENU = {
 
 MENU_ROLE = {
     db.ROLE_ADMIN: [
-        "dashboard", "barang", "peminjam", "pengajuan", "penyerahan",
-        "ajukan", "pengembalian", "kerusakan", "kompensasi", "keuangan",
+        "dashboard", "barang", "peminjam", "ajukan", "pengajuan", "penyerahan",
+        "pengembalian", "kerusakan", "kompensasi", "keuangan",
         "riwayat", "laporan", "akses", "audit",
     ],
     db.ROLE_PETUGAS: [
@@ -2077,6 +2077,10 @@ with st.sidebar:
     st.caption("HMJ Administrasi Bisnis · Politeknik Negeri Semarang")
     pilihan_label = st.radio(
         "Menu", list(label_menu.values()), label_visibility="collapsed"
+    )
+    st.caption(
+        "Alur: **Ajukan** → **Persetujuan** → **Penyerahan** → "
+        "**Pengembalian**"
     )
     pilihan_menu = next(
         k for k, v in label_menu.items() if v == pilihan_label
