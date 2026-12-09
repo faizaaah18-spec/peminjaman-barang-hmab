@@ -982,14 +982,25 @@ def perbarui_stok(barang_id, jumlah_tersedia, pengguna=None):
 def list_peminjam(cari="", pengguna=None):
     pastikan(pengguna, "lihat_peminjam")
     with koneksi() as conn:
-        sql = "SELECT * FROM peminjam"
-        params = ()
+        sql = """SELECT p.*,
+                        COALESCE(
+                            (SELECT u.username FROM petugas u
+                             WHERE u.peminjam_id = p.id AND u.role = ?
+                               AND lower(u.username) = lower(p.nim)
+                             LIMIT 1),
+                            (SELECT u2.username FROM petugas u2
+                             WHERE u2.peminjam_id = p.id AND u2.role = ?
+                             ORDER BY u2.id LIMIT 1)
+                        ) AS akun_username
+                 FROM peminjam p"""
+        params = [ROLE_PEMINJAM, ROLE_PEMINJAM]
         if str(cari).strip():
-            sql += (" WHERE nama LIKE ? OR nim LIKE ? OR kelas LIKE ?"
-                    " OR kontak LIKE ?")
+            sql += (" WHERE p.nama LIKE ? OR p.nim LIKE ? OR p.kelas LIKE ?"
+                    " OR p.kontak LIKE ? OR p.id IN ("
+                    "SELECT peminjam_id FROM petugas WHERE username LIKE ?)")
             pola = f"%{str(cari).strip()}%"
-            params = (pola, pola, pola, pola)
-        sql += " ORDER BY nama"
+            params.extend([pola, pola, pola, pola, pola])
+        sql += " ORDER BY p.nama"
         return conn.execute(sql, params).fetchall()
 
 
@@ -1000,44 +1011,116 @@ def get_peminjam(peminjam_id):
         ).fetchone()
 
 
-def tambah_peminjam(nama, nim, kelas, kontak, pengguna=None):
+def _akun_utama_peminjam(conn, peminjam_id, nim_lama=None):
+    """Akun login utama milik peminjam (prioritas username = NIM lama)."""
+    if nim_lama:
+        akun = conn.execute(
+            """SELECT * FROM petugas WHERE peminjam_id = ? AND role = ?
+               AND lower(username) = ? LIMIT 1""",
+            (peminjam_id, ROLE_PEMINJAM, str(nim_lama).strip().lower()),
+        ).fetchone()
+        if akun is not None:
+            return akun
+    return conn.execute(
+        """SELECT * FROM petugas WHERE peminjam_id = ? AND role = ?
+           ORDER BY id LIMIT 1""",
+        (peminjam_id, ROLE_PEMINJAM),
+    ).fetchone()
+
+
+def _siapkan_akun_peminjam(conn, peminjam_id, nama, nim, password=None,
+                           nim_lama=None):
+    """Buat atau sinkronkan akun login peminjam dengan username = NIM."""
+    username = str(nim).strip().lower()
+    peminjam_id = peminjaman_id_aman(peminjam_id)
+    akun = _akun_utama_peminjam(conn, peminjam_id, nim_lama)
+    if akun is None:
+        conn.execute(
+            """INSERT INTO petugas
+               (username, nama, password, role, peminjam_id)
+               VALUES (?, ?, ?, ?, ?)""",
+            (
+                username, str(nama).strip(),
+                hash_password(str(password or PEMINJAM_PASSWORD)),
+                ROLE_PEMINJAM, peminjam_id,
+            ),
+        )
+        return username, True
+    conn.execute(
+        "UPDATE petugas SET username = ?, nama = ? WHERE id = ?",
+        (username, str(nama).strip(), akun["id"]),
+    )
+    if password:
+        conn.execute(
+            "UPDATE petugas SET password = ? WHERE id = ?",
+            (hash_password(str(password)), akun["id"]),
+        )
+    return username, False
+
+
+def tambah_peminjam(nama, nim, kelas, kontak, password=None, pengguna=None):
     pastikan(pengguna, "kelola_peminjam")
+    nama = str(nama).strip()
+    nim = str(nim).strip()
+    if password and len(str(password)) < 6:
+        raise ValueError("Password akun minimal 6 karakter.")
     with koneksi() as conn:
         try:
             cursor = conn.execute(
                 "INSERT INTO peminjam (nama, nim, kelas, kontak)"
                 " VALUES (?, ?, ?, ?)",
                 (
-                    str(nama).strip(), str(nim).strip(), str(kelas).strip(),
-                    str(kontak).strip(),
+                    nama, nim, str(kelas).strip(), str(kontak).strip(),
                 ),
             )
         except sqlite3.IntegrityError:
             raise ValueError(f"NIM '{nim}' sudah terdaftar.")
+        peminjam_id = cursor.lastrowid
+        username, _ = _siapkan_akun_peminjam(
+            conn, peminjam_id, nama, nim, password=password
+        )
         _tulis_audit(
             conn, pengguna, "kelola_peminjam",
-            f"Menambah peminjam {nama} ({nim}).",
-            {"peminjam_id": cursor.lastrowid, "nama": nama, "nim": nim},
+            f"Menambah peminjam {nama} ({nim}) beserta akun login {username}.",
+            {"peminjam_id": peminjam_id, "nama": nama, "nim": nim,
+             "akun_username": username},
         )
-        return cursor.lastrowid
+        return peminjam_id
 
 
-def ubah_peminjam(peminjam_id, nama, nim, kelas, kontak, pengguna=None):
+def ubah_peminjam(peminjam_id, nama, nim, kelas, kontak, pengguna=None,
+                  password=None):
     pastikan(pengguna, "kelola_peminjam")
+    nim = str(nim).strip()
+    if password and len(str(password)) < 6:
+        raise ValueError("Password akun minimal 6 karakter.")
     with koneksi() as conn:
+        lama = conn.execute(
+            "SELECT * FROM peminjam WHERE id = ?",
+            (peminjaman_id_aman(peminjam_id),),
+        ).fetchone()
+        if lama is None:
+            raise ValueError("Data peminjam tidak ditemukan.")
         try:
             conn.execute(
                 """UPDATE peminjam SET nama = ?, nim = ?, kelas = ?, kontak = ?
                    WHERE id = ?""",
                 (
-                    str(nama).strip(), str(nim).strip(), str(kelas).strip(),
+                    str(nama).strip(), nim, str(kelas).strip(),
                     str(kontak).strip(), peminjaman_id_aman(peminjam_id),
                 ),
             )
+            akun_username, _ = _siapkan_akun_peminjam(
+                conn, peminjaman_id_aman(peminjam_id), nama, nim,
+                password=password, nim_lama=lama["nim"],
+            )
+            # Akun alias lain (misalnya akun demo "peminjam") ikut memakai nama
+            # terbaru, tetapi username-nya tidak diubah agar tidak bentrok.
             conn.execute(
-                "UPDATE petugas SET nama = ?, username = ? WHERE peminjam_id = ?",
-                (str(nama).strip(), str(nim).strip().lower(),
-                 peminjaman_id_aman(peminjam_id)),
+                """UPDATE petugas SET nama = ?
+                   WHERE peminjam_id = ? AND role = ? AND username <> ?""",
+                (str(nama).strip(), peminjaman_id_aman(peminjam_id),
+                 ROLE_PEMINJAM, akun_username),
             )
         except sqlite3.IntegrityError:
             raise ValueError(
@@ -1047,7 +1130,7 @@ def ubah_peminjam(peminjam_id, nama, nim, kelas, kontak, pengguna=None):
             conn, pengguna, "kelola_peminjam",
             f"Mengubah data peminjam {nama} ({nim}).",
             {"peminjam_id": peminjaman_id_aman(peminjam_id), "nama": nama,
-             "nim": nim},
+             "nim": nim, "akun_username": akun_username},
         )
 
 

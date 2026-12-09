@@ -891,13 +891,21 @@ def halaman_peminjam():
         if not rows:
             st.info("Peminjam tidak ditemukan.")
         else:
-            df = ke_dataframe(rows)[["nama", "nim", "kelas", "kontak"]]
+            df = ke_dataframe(rows)[
+                ["nama", "nim", "kelas", "kontak", "akun_username"]
+            ]
+            df["akun_username"] = df["akun_username"].fillna("–")
             df = df.rename(columns={
                 "nama": "Nama", "nim": "NIM", "kelas": "Kelas / Prodi",
-                "kontak": "Kontak",
+                "kontak": "Kontak", "akun_username": "Akun Login",
             })
             st.dataframe(df, hide_index=True)
             unduh_csv(df, "data_peminjam.csv", "unduh_peminjam")
+            st.caption(
+                "Setiap peminjam memiliki akun login sendiri dengan "
+                "**username = NIM**. Password awal dapat diubah Admin di "
+                "menu **Akun & Role** atau pada tab **Ubah / Hapus**."
+            )
 
     posisi = 1
     if db.bisa(user, "kelola_peminjam"):
@@ -908,15 +916,29 @@ def halaman_peminjam():
                 nim = c1.text_input("NIM *", placeholder="3.51.25.1.xx")
                 kelas = c2.text_input("Kelas / Program Studi *", placeholder="AB 1A")
                 kontak = st.text_input("Kontak *", placeholder="No. HP / WhatsApp")
+                password = st.text_input(
+                    "Password Akun Login *", value=db.PEMINJAM_PASSWORD,
+                    type="password",
+                    help="Username akun otomatis memakai NIM. "
+                         "Password minimal 6 karakter.",
+                )
+                st.caption(
+                    "Akun login Peminjam dibuat otomatis: "
+                    f"**username = NIM**, password sesuai kolom di atas."
+                )
                 if st.form_submit_button("Simpan Peminjam", type="primary"):
                     if not all(x.strip() for x in [nama, nim, kelas, kontak]):
                         st.error("Semua kolom bertanda * wajib diisi.")
                     else:
                         try:
-                            db.tambah_peminjam(nama, nim, kelas, kontak, pengguna=user)
+                            db.tambah_peminjam(
+                                nama, nim, kelas, kontak,
+                                password=password, pengguna=user,
+                            )
                             flash(
-                                f"Peminjam '{nama.strip()}' berhasil ditambahkan. "
-                                "Akun login dapat dibuat di menu **Akun & Role**."
+                                f"Peminjam '{nama.strip()}' berhasil ditambahkan "
+                                f"beserta akun login. Username: **{nim.strip()}** · "
+                                f"Password: **{password}**"
                             )
                             st.rerun()
                         except (ValueError, PermissionError) as e:
@@ -935,21 +957,37 @@ def halaman_peminjam():
                 key="ubah_peminjam_pilih",
             )
             data = next(p for p in rows if p["id"] == pilihan)
+            st.caption(
+                f"Akun login: **{data['akun_username'] or '–'}** · "
+                "username otomatis mengikuti NIM."
+            )
             with st.form("form_ubah_peminjam"):
                 nama = st.text_input("Nama Lengkap *", value=data["nama"])
                 c1, c2 = st.columns(2)
                 nim = c1.text_input("NIM *", value=data["nim"])
                 kelas = c2.text_input("Kelas / Program Studi *", value=data["kelas"])
                 kontak = st.text_input("Kontak *", value=data["kontak"])
+                password = st.text_input(
+                    "Password baru (opsional)", value="", type="password",
+                    help="Biarkan kosong jika tidak ingin mengganti password. "
+                         "Minimal 6 karakter.",
+                )
                 if st.form_submit_button("Simpan Perubahan", type="primary"):
                     if not all(x.strip() for x in [nama, nim, kelas, kontak]):
                         st.error("Semua kolom bertanda * wajib diisi.")
+                    elif password and len(password) < 6:
+                        st.error("Password minimal 6 karakter.")
                     else:
                         try:
                             db.ubah_peminjam(
-                                pilihan, nama, nim, kelas, kontak, pengguna=user
+                                pilihan, nama, nim, kelas, kontak,
+                                pengguna=user, password=password or None,
                             )
-                            flash(f"Data peminjam '{nama.strip()}' berhasil diperbarui.")
+                            flash(
+                                f"Data peminjam '{nama.strip()}' berhasil "
+                                "diperbarui. Username akun: "
+                                f"**{nim.strip().lower()}**."
+                            )
                             st.rerun()
                         except (ValueError, PermissionError) as e:
                             st.error(str(e))

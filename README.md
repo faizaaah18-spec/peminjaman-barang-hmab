@@ -99,6 +99,10 @@ Matriks ini juga dapat dilihat langsung di aplikasi pada menu
     dibayar, ringkasan saldo kas.
 - **Inventaris**: kode, nama, kategori, stok total/tersedia, kondisi, lokasi,
   harga barang baru, dan estimasi biaya perbaikan.
+- **Akun login otomatis per peminjam**: saat Admin menambah data peminjam,
+  aplikasi langsung membuat akun Peminjam dengan **username = NIM** dan password
+  yang diisi Admin (bawaan `peminjam123`). Username ikut berubah bila NIM
+  diperbarui, dan password dapat diganti pada tab **Ubah / Hapus**.
 - **Alur pengajuan berjenjang**:
   Peminjam **mengajukan**, atau Admin/Petugas **mencatat peminjaman** atas nama
   peminjam → Admin/Pengurus atau Petugas menyetujui atau menolak → Petugas
