@@ -280,9 +280,9 @@ def dashboard_peminjam(user):
         st.dataframe(df, hide_index=True)
 
 
-def pilih_periode(kunci):
+def pilih_periode(kunci, label="Periode KPI"):
     periode = st.radio(
-        "Periode KPI", db.PERIODE_KPI, horizontal=True, index=1, key=kunci,
+        label, db.PERIODE_KPI, horizontal=True, index=1, key=kunci,
     )
     mulai, selesai = db.rentang_periode(periode)
     st.caption(
@@ -976,10 +976,11 @@ def halaman_peminjam():
 
 
 def halaman_ajukan():
-    if not boleh("ajukan_peminjaman"):
-        return
     user = pengguna()
     mencatat = user["role"] != db.ROLE_PEMINJAM
+    izin = "catat_peminjaman" if mencatat else "ajukan_peminjaman"
+    if not boleh(izin):
+        return
     st.header("📝 Catat Peminjaman" if mencatat else "📝 Ajukan Peminjaman")
     if mencatat:
         st.caption(
@@ -1922,11 +1923,16 @@ def halaman_laporan():
         return
     user = pengguna()
     st.header("📊 Laporan")
-    st.caption("Rekap inventaris, keterlambatan, transaksi, kas, dan kerusakan.")
+    st.caption(
+        "Rekap inventaris, barang dipinjam, keterlambatan, transaksi, kas, "
+        "dan kerusakan."
+    )
+    _, mulai, selesai = pilih_periode("periode_laporan", "Periode laporan")
 
     tabs = st.tabs([
-        "📦 Rekap Inventaris", "⏰ Transaksi Terlambat",
-        "📄 Riwayat Peminjaman", "💰 Arus Kas", "🛠️ Kerusakan",
+        "📦 Rekap Inventaris", "📦 Barang Masih Dipinjam",
+        "⏰ Transaksi Terlambat", "📄 Riwayat Peminjaman",
+        "💰 Arus Kas", "🛠️ Kerusakan",
     ])
 
     with tabs[0]:
@@ -1960,6 +1966,33 @@ def halaman_laporan():
             st.bar_chart(per_kondisi)
 
     with tabs[1]:
+        rows = db.laporan_barang_dipinjam()
+        if not rows:
+            st.info("Tidak ada barang yang masih dipinjam.")
+        else:
+            df = ke_dataframe(rows).rename(columns={
+                "transaksi": "ID Transaksi", "peminjam": "Peminjam",
+                "nim": "NIM", "tanggal_pinjam": "Tgl Pinjam",
+                "batas_kembali": "Batas Kembali", "status": "Status",
+                "kode": "Kode", "barang": "Barang", "jumlah": "Jumlah",
+                "kembali": "Kembali", "sisa": "Sisa",
+            })
+            df = format_tanggal(df, ["Tgl Pinjam", "Batas Kembali"])
+            k1, k2 = st.columns(2)
+            k1.metric("Rincian Barang", len(df))
+            k2.metric("Total Unit Belum Kembali", int(df["Sisa"].sum()))
+            kolom = ["ID Transaksi", "Peminjam", "NIM", "Kode", "Barang",
+                     "Jumlah", "Kembali", "Sisa", "Tgl Pinjam",
+                     "Batas Kembali", "Status"]
+            st.dataframe(df[kolom], hide_index=True)
+            unduh_csv(df[kolom], "barang_masih_dipinjam.csv",
+                      "unduh_barang_dipinjam")
+
+    with tabs[2]:
+        st.caption(
+            "Daftar seluruh transaksi yang melewati batas kembali "
+            "(tidak dibatasi periode)."
+        )
         loans = db.list_peminjaman(["Terlambat"], pengguna=user)
         if not loans:
             st.info("Tidak ada transaksi yang terlambat.")
@@ -1982,10 +2015,14 @@ def halaman_laporan():
             st.dataframe(df[kolom], hide_index=True)
             unduh_csv(df[kolom], "transaksi_terlambat.csv", "unduh_terlambat")
 
-    with tabs[2]:
-        rows = db.laporan_transaksi()
+    with tabs[3]:
+        st.caption(
+            f"Transaksi dengan tanggal pinjam {tanggal_indo(mulai)} "
+            f"s.d. {tanggal_indo(selesai)}."
+        )
+        rows = db.laporan_transaksi(mulai, selesai)
         if not rows:
-            st.info("Belum ada riwayat transaksi.")
+            st.info("Belum ada riwayat transaksi pada periode ini.")
         else:
             df = ke_dataframe(rows).rename(columns={
                 "transaksi": "ID Transaksi", "peminjam": "Peminjam",
@@ -2004,22 +2041,25 @@ def halaman_laporan():
             st.dataframe(df, hide_index=True)
             unduh_csv(df, "riwayat_peminjaman.csv", "unduh_laporan_riwayat")
 
-    with tabs[3]:
-        bulan = date.today().strftime("%Y-%m")
-        ring = db.ringkasan_kas_bulan(bulan)
+    with tabs[4]:
+        kas = db.kpi_kas(mulai, selesai)
         rugi = db.kerugian_barang()
+        st.caption(
+            f"Arus kas {tanggal_indo(mulai)} s.d. {tanggal_indo(selesai)}."
+        )
         k1, k2, k3 = st.columns(3)
-        k1.metric("Uang Masuk", rupiah(ring["masuk"]))
-        k2.metric("Uang Keluar", rupiah(ring["keluar"]))
-        k3.metric("Selisih Bersih Kas", rupiah(ring["selisih"]))
+        k1.metric("Uang Masuk", rupiah(kas["masuk"]))
+        k2.metric("Uang Keluar", rupiah(kas["keluar"]))
+        k3.metric("Selisih Bersih Kas", rupiah(kas["saldo"]))
         st.caption(
             f"Kerugian barang rusak {rupiah(rugi['rusak'])} "
             f"({rugi['jml_rusak']} laporan) dan hilang {rupiah(rugi['hilang'])} "
-            f"({rugi['jml_hilang']} laporan)."
+            f"({rugi['jml_hilang']} laporan). Nilai kerugian ditampilkan "
+            "terpisah agar tidak terjadi penghitungan ganda dengan kas."
         )
-        rows_kas = db.list_kas(pengguna=user)
+        rows_kas = db.list_kas(pengguna=user, mulai=mulai, selesai=selesai)
         if not rows_kas:
-            st.info("Belum ada pencatatan uang masuk/keluar.")
+            st.info("Belum ada pencatatan uang masuk/keluar pada periode ini.")
         else:
             df_kas = ke_dataframe(rows_kas)
             df_kas["Tanggal"] = df_kas["tanggal"].map(tanggal_indo)
@@ -2035,10 +2075,14 @@ def halaman_laporan():
             unduh_csv(df_kas[kolom_kas], "laporan_arus_kas.csv",
                       "unduh_kas_laporan")
 
-    with tabs[4]:
-        rows = db.laporan_kerusakan()
+    with tabs[5]:
+        st.caption(
+            f"Kerusakan/kehilangan {tanggal_indo(mulai)} "
+            f"s.d. {tanggal_indo(selesai)}."
+        )
+        rows = db.laporan_kerusakan(mulai, selesai)
         if not rows:
-            st.info("Belum ada laporan kerusakan.")
+            st.info("Belum ada laporan kerusakan pada periode ini.")
         else:
             df = ke_dataframe(rows)
             df["Tanggal"] = df["tanggal"].map(tanggal_indo)
@@ -2192,6 +2236,7 @@ def halaman_akses():
                 st.error(str(e))
 
     with tab_matriks:
+        st.markdown("**A. Daftar Tindakan/Fitur dan Hak Akses**")
         data = []
         for aksi, nama in db.AKSI_UTAMA:
             data.append({
@@ -2205,9 +2250,41 @@ def halaman_akses():
             })
         st.dataframe(pd.DataFrame(data), hide_index=True)
         st.caption(
+            "Admin/Petugas **mencatat** peminjaman atas nama peminjam, "
+            "sedangkan Peminjam **mengajukan** untuk dirinya sendiri. "
             "Role Ketua, Koordinator, dan Bendahara hanya memiliki akses "
             "dashboard KPI (read-only). Pembatasan role juga diterapkan di "
             "backend (`db.pastikan`), bukan hanya menyembunyikan menu."
+        )
+
+        st.divider()
+        st.markdown("**B. Batas Kewenangan Pengguna**")
+        batas = [
+            ("Menghapus atau mengubah data inventaris", "Boleh",
+             "Sesuai kewenangan", "Tidak boleh"),
+            ("Mengubah jumlah stok barang", "Boleh",
+             "Boleh sesuai tugas", "Tidak boleh"),
+            ("Menyetujui pengajuan peminjaman", "Boleh",
+             "Boleh sesuai penugasan", "Tidak boleh"),
+            ("Menentukan kompensasi kerusakan", "Boleh",
+             "Memeriksa dan memberi usulan", "Tidak boleh"),
+            ("Mengelola kas masuk dan keluar", "Boleh",
+             "Sesuai kewenangan", "Tidak boleh"),
+            ("Melihat laporan keuangan", "Boleh",
+             "Sesuai kewenangan", "Tidak boleh"),
+            ("Melihat audit trail", "Boleh", "Tidak boleh", "Tidak boleh"),
+            ("Mengajukan peminjaman", "Tidak untuk fungsi admin",
+             "Tidak untuk fungsi petugas", "Boleh"),
+            ("Melihat riwayat peminjaman", "Semua transaksi",
+             "Sesuai tugas", "Milik sendiri"),
+            ("Melaporkan kerusakan barang", "Boleh", "Boleh", "Boleh"),
+        ]
+        st.dataframe(
+            pd.DataFrame(
+                batas,
+                columns=["Tindakan", "Admin", "Petugas", "Peminjam"],
+            ),
+            hide_index=True,
         )
 
 

@@ -40,24 +40,40 @@ hanya menyembunyikan menu.
 | 5 | Mengubah data barang | ✓ | ✓ | – |
 | 6 | Melihat data dan ketersediaan barang | ✓ | ✓ | ✓ |
 | 7 | Memperbarui jumlah stok | ✓ | ✓ | – |
-| 8 | Mengajukan atau mencatat peminjaman | ✓ | ✓ | ✓ |
-| 9 | Melihat status pengajuan | ✓ | ✓ | ✓ |
-| 10 | Memeriksa pengajuan peminjaman | ✓ | ✓ | – |
-| 11 | Menyetujui atau menolak pengajuan | ✓ | ✓ (sesuai penugasan) | – |
-| 12 | Mencatat penyerahan barang | ✓ | ✓ | – |
-| 13 | Mencatat pengembalian barang | ✓ | ✓ | – |
-| 14 | Memeriksa dan memperbarui kondisi barang | ✓ | ✓ | – |
-| 15 | Mencatat keterlambatan pengembalian | ✓ | ✓ | – |
-| 16 | Mencatat kerusakan atau kehilangan | ✓ | ✓ | ✓ |
-| 17 | Menentukan dan menyetujui kompensasi | ✓ | – | – |
-| 18 | Mencatat pembayaran kompensasi atau kas masuk | ✓ | ✓ | – |
-| 19 | Mencatat biaya perbaikan atau pembelian pengganti | ✓ | ✓ | – |
-| 20 | Melihat riwayat transaksi | ✓ | ✓ | ✓ (milik sendiri) |
-| 21 | Melihat dan mencetak laporan inventaris serta keuangan | ✓ | ✓ | – |
-| 22 | Melihat audit trail / riwayat aktivitas internal | ✓ | – | – |
+| 8 | Mencatat peminjaman atas nama peminjam | ✓ | ✓ | – |
+| 9 | Mengajukan peminjaman untuk diri sendiri | – | – | ✓ |
+| 10 | Melihat status pengajuan | ✓ | ✓ | ✓ |
+| 11 | Memeriksa pengajuan peminjaman | ✓ | ✓ | – |
+| 12 | Menyetujui atau menolak pengajuan | ✓ | ✓ (sesuai penugasan) | – |
+| 13 | Mencatat penyerahan barang | ✓ | ✓ | – |
+| 14 | Mencatat pengembalian barang | ✓ | ✓ | – |
+| 15 | Memeriksa dan memperbarui kondisi barang | ✓ | ✓ | – |
+| 16 | Mencatat keterlambatan pengembalian | ✓ | ✓ | – |
+| 17 | Mencatat kerusakan atau kehilangan | ✓ | ✓ | ✓ (melaporkan) |
+| 18 | Menentukan dan menyetujui kompensasi | ✓ | – | – |
+| 19 | Mencatat pembayaran kompensasi atau kas masuk | ✓ | ✓ | – |
+| 20 | Mencatat biaya perbaikan atau pembelian pengganti | ✓ | ✓ | – |
+| 21 | Melihat riwayat transaksi | ✓ | ✓ | ✓ (milik sendiri) |
+| 22 | Melihat dan mencetak laporan inventaris serta keuangan | ✓ | ✓ | – |
+| 23 | Melihat audit trail / riwayat aktivitas internal | ✓ | – | – |
 
 Matriks ini juga dapat dilihat langsung di aplikasi pada menu
 **🔐 Akun & Role → 🧭 Matriks Hak Akses**.
+
+### Batas Kewenangan Pengguna
+
+| No | Tindakan | Admin | Petugas | Peminjam |
+|---|---|---|---|---|
+| 1 | Menghapus atau mengubah data inventaris | Boleh | Sesuai kewenangan | Tidak boleh |
+| 2 | Mengubah jumlah stok barang | Boleh | Boleh sesuai tugas | Tidak boleh |
+| 3 | Menyetujui pengajuan peminjaman | Boleh | Boleh sesuai penugasan | Tidak boleh |
+| 4 | Menentukan kompensasi kerusakan | Boleh | Memeriksa dan memberi usulan | Tidak boleh |
+| 5 | Mengelola kas masuk dan keluar | Boleh | Sesuai kewenangan | Tidak boleh |
+| 6 | Melihat laporan keuangan | Boleh | Sesuai kewenangan | Tidak boleh |
+| 7 | Melihat audit trail | Boleh | Tidak boleh | Tidak boleh |
+| 8 | Mengajukan peminjaman | Tidak untuk fungsi admin | Tidak untuk fungsi petugas | Boleh |
+| 9 | Melihat riwayat peminjaman | Semua transaksi | Sesuai tugas | Milik sendiri |
+| 10 | Melaporkan kerusakan barang | Boleh | Boleh | Boleh |
 
 ## Fitur
 
@@ -103,8 +119,13 @@ Matriks ini juga dapat dilihat langsung di aplikasi pada menu
 - **Audit trail** mencatat login/logout, perubahan barang & stok, peminjaman,
   pengembalian, kondisi, kerusakan/hilang, kompensasi, kas, dan status transaksi.
   Audit hanya bisa ditambah dan dibaca, tidak memiliki fitur hapus/ubah.
-- **Riwayat & laporan** dengan filter dan unduh CSV: inventaris, transaksi
-  terlambat, riwayat peminjaman, arus kas, dan kerusakan.
+- **Riwayat & laporan** dengan filter dan unduh CSV: inventaris, **barang masih
+  dipinjam**, transaksi terlambat, riwayat peminjaman, arus kas, dan kerusakan.
+  Laporan transaksi, kas, dan kerusakan dapat difilter per periode
+  **Mingguan/Bulanan/Tahunan**.
+- **Pemisahan kewenangan pencatatan**: Admin/Petugas **mencatat peminjaman atas
+  nama peminjam**, sedangkan Peminjam **mengajukan peminjaman untuk dirinya
+  sendiri**. Pemisahan ini diperiksa di backend, bukan hanya label menu.
 - **Pengelolaan akun & role** oleh Admin, termasuk menghubungkan akun peminjam ke
   data peminjam.
 

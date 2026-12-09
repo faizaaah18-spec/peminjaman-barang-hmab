@@ -43,7 +43,8 @@ AKSI_UTAMA = [
     ("ubah_barang", "Mengubah data barang"),
     ("lihat_barang", "Melihat data dan ketersediaan barang"),
     ("update_stok", "Memperbarui jumlah stok"),
-    ("ajukan_peminjaman", "Mengajukan atau mencatat peminjaman"),
+    ("ajukan_peminjaman", "Mengajukan peminjaman (Peminjam)"),
+    ("catat_peminjaman", "Mencatat peminjaman atas nama peminjam"),
     ("lihat_status", "Melihat status pengajuan"),
     ("periksa_pengajuan", "Memeriksa pengajuan peminjaman"),
     ("setujui_pengajuan", "Menyetujui atau menolak pengajuan"),
@@ -72,12 +73,14 @@ AKSI_TAMBAHAN = [
 AKSI = dict(AKSI_UTAMA + AKSI_TAMBAHAN)
 
 HAK_AKSES = {
-    ROLE_ADMIN: set(AKSI),
+    # Admin/Pengurus mencatat peminjaman, bukan mengajukan untuk dirinya
+    # sendiri (lihat Batas Kewenangan pada laporan revisi role).
+    ROLE_ADMIN: set(AKSI) - {"ajukan_peminjaman"},
     ROLE_PETUGAS: {
         "login", "logout", "lihat_dashboard",
         "tambah_barang", "ubah_barang", "lihat_barang", "update_stok",
         "lihat_peminjam", "kelola_peminjam",
-        "ajukan_peminjaman", "lihat_status",
+        "catat_peminjaman", "lihat_status",
         "periksa_pengajuan", "setujui_pengajuan",
         "catat_penyerahan", "catat_pengembalian",
         "periksa_kondisi", "catat_keterlambatan", "catat_kerusakan",
@@ -1087,14 +1090,24 @@ def hapus_peminjam(peminjam_id, pengguna=None):
 
 def ajukan_peminjaman(peminjam_id, tujuan, tanggal_pinjam, batas_kembali,
                       catatan, items, pengguna=None):
-    """Peminjam mengajukan peminjaman. Stok belum dipotong di tahap ini."""
-    pastikan(pengguna, "ajukan_peminjaman")
-    if _role_pengguna(pengguna) == ROLE_PEMINJAM:
+    """Peminjam mengajukan; Admin/Petugas mencatat atas nama peminjam.
+
+    Stok belum dipotong pada tahap ini; stok baru berkurang saat penyerahan.
+    """
+    role = _role_pengguna(pengguna)
+    if role == ROLE_PEMINJAM:
+        pastikan(pengguna, "ajukan_peminjaman")
         milik = _ambil(pengguna, "peminjam_id")
         if milik is None or int(milik) != int(peminjam_id):
             raise PermissionError(
                 "Peminjam hanya dapat mengajukan untuk akunnya sendiri."
             )
+        aksi_audit = "ajukan_peminjaman"
+        keterangan_audit = "Mengajukan peminjaman"
+    else:
+        pastikan(pengguna, "catat_peminjaman")
+        aksi_audit = "catat_peminjaman"
+        keterangan_audit = "Mencatat peminjaman"
     if not items:
         raise ValueError("Pilih minimal satu barang yang akan dipinjam.")
 
@@ -1146,8 +1159,8 @@ def ajukan_peminjaman(peminjam_id, tujuan, tanggal_pinjam, batas_kembali,
             )
 
         _tulis_audit(
-            conn, pengguna, "ajukan_peminjaman",
-            f"Mengajukan peminjaman #{peminjaman_id}.",
+            conn, pengguna, aksi_audit,
+            f"{keterangan_audit} #{peminjaman_id}.",
             {"peminjaman_id": peminjaman_id, "items": items},
         )
         return peminjaman_id
@@ -2197,36 +2210,74 @@ def laporan_inventaris():
         ).fetchall()
 
 
-def laporan_transaksi():
-    """Riwayat peminjaman sampai tingkat barang."""
+def laporan_transaksi(mulai=None, selesai=None):
+    """Riwayat peminjaman sampai tingkat barang, opsional per periode."""
+    sql = """
+        SELECT p.id AS transaksi, m.nama AS peminjam, m.nim, m.kelas,
+               b.kode, b.nama AS barang, d.jumlah,
+               d.jumlah_kembali AS kembali,
+               (d.jumlah - d.jumlah_kembali) AS sisa,
+               d.kondisi_awal, d.kondisi_kembali,
+               d.tindak_lanjut, d.denda, d.tanggal_kembali,
+               p.tanggal_pinjam, p.batas_kembali, p.tujuan,
+               p.petugas, p.status, p.status_pengajuan
+        FROM detail_peminjaman d
+        JOIN peminjaman p ON p.id = d.peminjaman_id
+        JOIN peminjam m ON m.id = p.peminjam_id
+        JOIN barang b ON b.id = d.barang_id
+        WHERE 1 = 1
+    """
+    params = []
+    if mulai:
+        sql += " AND p.tanggal_pinjam >= ?"
+        params.append(mulai)
+    if selesai:
+        sql += " AND p.tanggal_pinjam <= ?"
+        params.append(selesai)
+    sql += " ORDER BY p.id DESC, d.id"
+    with koneksi() as conn:
+        return conn.execute(sql, params).fetchall()
+
+
+def laporan_kerusakan(mulai=None, selesai=None):
+    """Laporan kerusakan/kehilangan, opsional per periode."""
+    sql = """
+        SELECT k.id, k.tanggal, m.nama AS peminjam, m.nim,
+               b.kode, b.nama AS barang, k.jenis, k.bukti,
+               k.estimasi_biaya, k.nilai_kompensasi, k.status,
+               k.keterangan, k.disetujui_oleh, k.tanggal_persetujuan,
+               k.dibayar, k.tanggal_bayar
+        FROM kerusakan k
+        JOIN peminjam m ON m.id = k.peminjam_id
+        JOIN barang b ON b.id = k.barang_id
+        WHERE 1 = 1
+    """
+    params = []
+    if mulai:
+        sql += " AND k.tanggal >= ?"
+        params.append(mulai)
+    if selesai:
+        sql += " AND k.tanggal <= ?"
+        params.append(selesai)
+    sql += " ORDER BY k.id DESC"
+    with koneksi() as conn:
+        return conn.execute(sql, params).fetchall()
+
+
+def laporan_barang_dipinjam():
+    """Daftar rincian barang yang masih dipinjam (belum kembali seluruhnya)."""
     with koneksi() as conn:
         return conn.execute(
-            """SELECT p.id AS transaksi, m.nama AS peminjam, m.nim, m.kelas,
+            """SELECT p.id AS transaksi, m.nama AS peminjam, m.nim,
+                      p.tanggal_pinjam, p.batas_kembali, p.status,
                       b.kode, b.nama AS barang, d.jumlah,
                       d.jumlah_kembali AS kembali,
-                      (d.jumlah - d.jumlah_kembali) AS sisa,
-                      d.kondisi_awal, d.kondisi_kembali,
-                      d.tindak_lanjut, d.denda, d.tanggal_kembali,
-                      p.tanggal_pinjam, p.batas_kembali, p.tujuan,
-                      p.petugas, p.status, p.status_pengajuan
+                      (d.jumlah - d.jumlah_kembali) AS sisa
                FROM detail_peminjaman d
                JOIN peminjaman p ON p.id = d.peminjaman_id
                JOIN peminjam m ON m.id = p.peminjam_id
                JOIN barang b ON b.id = d.barang_id
-               ORDER BY p.id DESC, d.id"""
-        ).fetchall()
-
-
-def laporan_kerusakan():
-    with koneksi() as conn:
-        return conn.execute(
-            """SELECT k.id, k.tanggal, m.nama AS peminjam, m.nim,
-                      b.kode, b.nama AS barang, k.jenis, k.bukti,
-                      k.estimasi_biaya, k.nilai_kompensasi, k.status,
-                      k.keterangan, k.disetujui_oleh, k.tanggal_persetujuan,
-                      k.dibayar, k.tanggal_bayar
-               FROM kerusakan k
-               JOIN peminjam m ON m.id = k.peminjam_id
-               JOIN barang b ON b.id = k.barang_id
-               ORDER BY k.id DESC"""
+               WHERE p.status IN ('Berjalan', 'Sebagian')
+                 AND d.jumlah > d.jumlah_kembali
+               ORDER BY p.batas_kembali, p.id, d.id"""
         ).fetchall()
