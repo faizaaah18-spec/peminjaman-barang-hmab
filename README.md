@@ -4,18 +4,30 @@ Aplikasi berbasis **Streamlit + SQLite** untuk mengelola inventaris, peminjaman,
 pengembalian, kompensasi kerusakan/kehilangan, kas, dan audit trail HMJ
 Administrasi Bisnis Politeknik Negeri Semarang.
 
-Aplikasi mendukung **3 role** dengan hak akses berbeda, alur persetujuan
-pengajuan, serta dashboard 4 KPI. Seluruh pembatasan role diterapkan di
-**backend** (`db.py`) dan juga di tampilan (`app.py`), bukan hanya menyembunyikan
-menu.
+Aplikasi mendukung **3 role operasional** (Admin/Pengurus, Petugas Inventaris,
+Peminjam) ditambah **3 role pemegang keputusan bisnis** (Ketua HMAB, Koordinator
+Inventaris, Bendahara HMAB) dengan dashboard KPI masing-masing. Alur persetujuan
+pengajuan dan dashboard 4 KPI diterapkan sesuai hak akses. Seluruh pembatasan
+role diterapkan di **backend** (`db.py`) dan juga di tampilan (`app.py`), bukan
+hanya menyembunyikan menu.
 
 ## Role dan Hak Akses
+
+### Role operasional
 
 | Role | Cakupan utama |
 |---|---|
 | **Admin / Pengurus HMJ** | Akses penuh: kelola akun & role, barang, peminjam, menyetujui/menolak pengajuan, menyetujui kompensasi, kas, laporan, dan audit trail. |
-| **Petugas Inventaris** | Kelola barang & stok, data peminjam, memeriksa pengajuan, mencatat penyerahan/pengembalian, mencatat kerusakan, kas masuk/keluar, riwayat, dan laporan. Tidak dapat menyetujui pengajuan, mengelola akun, atau melihat audit. |
+| **Petugas Inventaris** | Kelola barang & stok, data peminjam, memeriksa dan menyetujui/menolak pengajuan sesuai penugasan, mencatat penyerahan/pengembalian, mencatat kerusakan, kas masuk/keluar, riwayat, dan laporan. Tidak dapat mengelola akun atau melihat audit. |
 | **Peminjam / Mahasiswa AB** | Melihat barang tersedia, mengajukan peminjaman untuk dirinya sendiri, memantau status pengajuan, melaporkan kerusakan/kehilangan, dan melihat riwayat miliknya. |
+
+### Role pemegang keputusan bisnis (read-only)
+
+| Role | Fokus keputusan | Akses |
+|---|---|---|
+| **Ketua HMAB** | Kebijakan inventaris, prioritas pengadaan, pemerataan pemanfaatan, evaluasi layanan. | Dashboard KPI strategis (read-only). |
+| **Koordinator Inventaris** | Pengendalian stok, keluar-masuk barang, pemeriksaan kondisi, pemeliharaan. | Dashboard KPI operasional (read-only). |
+| **Bendahara HMAB** | Arus kas inventaris, kompensasi, pengendalian biaya. | Dashboard KPI keuangan (read-only). |
 
 ### 22 Tindakan Utama dan Matriks Hak Akses
 
@@ -31,7 +43,7 @@ menu.
 | 8 | Mengajukan peminjaman | ✓ | – | ✓ |
 | 9 | Melihat status pengajuan | ✓ | ✓ | ✓ |
 | 10 | Memeriksa pengajuan peminjaman | ✓ | ✓ | – |
-| 11 | Menyetujui atau menolak pengajuan | ✓ | – | – |
+| 11 | Menyetujui atau menolak pengajuan | ✓ | ✓ (sesuai penugasan) | – |
 | 12 | Mencatat penyerahan barang | ✓ | ✓ | – |
 | 13 | Mencatat pengembalian barang | ✓ | ✓ | – |
 | 14 | Memeriksa dan memperbarui kondisi barang | ✓ | ✓ | – |
@@ -49,8 +61,8 @@ Matriks ini juga dapat dilihat langsung di aplikasi pada menu
 
 ## Fitur
 
-- **Login 3 role** dengan password di-hash PBKDF2 + salt, session per pengguna,
-  dan logout yang tercatat di audit.
+- **Login 6 role** (3 operasional + 3 pemegang keputusan) dengan password
+  di-hash PBKDF2 + salt, session per pengguna, dan logout yang tercatat di audit.
 - **Dashboard Admin/Petugas** dengan urutan bernomor agar mudah dipahami:
   1. **Ringkasan Utama** — 4 KPI: peminjaman dalam proses, omzet & laba bersih
      bulan ini, kerugian barang rusak, dan kerugian barang hilang.
@@ -61,6 +73,14 @@ Matriks ini juga dapat dilihat langsung di aplikasi pada menu
   5. **Keuangan Bulan Ini** — kas masuk, kas keluar, dan selisih bersih.
 - **Dashboard khusus peminjam** juga bernomor: 1) Ringkasan Saya,
   2) Peminjaman Aktif Saya, 3) Status Pengajuan Terbaru, 4) Barang Tersedia.
+- **Dashboard KPI per role pemegang keputusan** dengan pilihan periode
+  mingguan/bulanan/tahunan, dihitung dari data nyata aplikasi:
+  - **Ketua HMAB** — tingkat pemanfaatan inventaris, ringkasan status
+    peminjaman, tingkat kerusakan & kehilangan, ringkasan kondisi inventaris.
+  - **Koordinator Inventaris** — ketersediaan barang, barang paling sering
+    dipinjam, pengembalian terlambat, status pemeriksaan barang.
+  - **Bendahara HMAB** — total kas masuk, total kas keluar, kompensasi belum
+    dibayar, ringkasan saldo kas.
 - **Inventaris**: kode, nama, kategori, stok total/tersedia, kondisi, lokasi,
   harga barang baru, dan estimasi biaya perbaikan.
 - **Alur pengajuan berjenjang**:
@@ -86,6 +106,31 @@ Matriks ini juga dapat dilihat langsung di aplikasi pada menu
   terlambat, riwayat peminjaman, arus kas, dan kerusakan.
 - **Pengelolaan akun & role** oleh Admin, termasuk menghubungkan akun peminjam ke
   data peminjam.
+
+## KPI Dashboard per Role Pemegang Keputusan
+
+Setiap role pemegang keputusan hanya melihat dashboard KPI (read-only) dan dapat
+memilih periode **Mingguan**, **Bulanan**, atau **Tahunan**. Semua angka dihitung
+dari data inventaris, pengajuan, peminjaman, pengembalian, kerusakan, dan kas
+yang benar-benar tercatat.
+
+| Role | 4 Card KPI |
+|---|---|
+| **Ketua HMAB** | Tingkat Pemanfaatan Inventaris · Ringkasan Status Peminjaman · Tingkat Kerusakan & Kehilangan · Ringkasan Kondisi Inventaris |
+| **Koordinator Inventaris** | Ketersediaan Barang · Barang Paling Sering Dipinjam · Pengembalian Terlambat · Status Pemeriksaan Barang |
+| **Bendahara HMAB** | Total Kas Masuk · Total Kas Keluar · Kompensasi Belum Dibayar · Ringkasan Saldo Kas |
+
+Penjelasan singkat:
+- **Tingkat Pemanfaatan Inventaris** = unit yang dipinjam pada periode ÷ total
+  unit inventaris × 100%.
+- **Ringkasan Status Peminjaman** = jumlah menunggu, disetujui, sedang dipinjam,
+  selesai, dan ditolak.
+- **Tingkat Kerusakan & Kehilangan** = jumlah kasus rusak/hilang pada periode ÷
+  total unit inventaris × 100%.
+- **Status Pemeriksaan Barang** = rincian barang yang sudah dan belum diperiksa
+  setelah pengembalian.
+- **Kompensasi Belum Dibayar** = sisa kewajiban kompensasi yang belum dibayar.
+- **Ringkasan Saldo Kas** = total kas masuk − total kas keluar pada periode.
 
 ## Aturan Kompensasi Otomatis
 
@@ -120,6 +165,9 @@ Akun dibuat otomatis saat database pertama kali dijalankan.
 | Admin/Pengurus | `admin` | `admin123` |
 | Petugas Inventaris | `petugas` | `petugas123` |
 | Peminjam | `3.51.25.1.01`, `3.51.25.1.06`, `3.51.25.1.13`, atau `peminjam` | `peminjam123` |
+| Ketua HMAB | `ketua` | `ketua123` |
+| Koordinator Inventaris | `koordinator` | `koordinator123` |
+| Bendahara HMAB | `bendahara` | `bendahara123` |
 
 Akun Admin dapat diganti melalui **Streamlit Secrets** (`ADMIN_USERNAME` /
 `ADMIN_PASSWORD`). Akun peminjam otomatis dibuat untuk setiap data peminjam,
@@ -155,7 +203,8 @@ Aplikasi akan terbuka di `http://localhost:8501`.
 
 1. **Peminjam** login → menu **Ajukan Peminjaman** → pilih barang, tanggal, dan
    tujuan → kirim pengajuan (status `Menunggu`).
-2. **Admin/Pengurus** login → menu **Pengajuan** → periksa → setujui/tolak.
+2. **Admin/Pengurus atau Petugas (sesuai penugasan)** login → menu
+   **Pengajuan** → periksa → setujui/tolak.
 3. **Petugas** login → menu **Penyerahan** → serahkan barang (stok berkurang).
 4. **Petugas** mencatat **Pengembalian** beserta kondisi barang. Jika rusak/hilang,
    laporan kompensasi dibuat dengan status `Menunggu Persetujuan`.
@@ -182,7 +231,8 @@ Aplikasi akan terbuka di `http://localhost:8501`.
 
 - membuat tabel baru bila belum ada (`kerusakan`, `audit`, dll.);
 - menambah kolom baru pada tabel lama tanpa menghapus data;
-- mengisi akun Admin/Petugas/Peminjam bila belum ada;
+- mengisi akun Admin/Petugas/Peminjam serta akun demo Ketua, Koordinator, dan
+  Bendahara bila belum ada;
 - menjaga data barang, peminjam, dan transaksi yang sudah ada.
 
 Database lama tetap dapat digunakan. Tetap disarankan mencadangkan

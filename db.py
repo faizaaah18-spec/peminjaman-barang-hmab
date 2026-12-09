@@ -24,7 +24,15 @@ DB_PATH = Path(__file__).resolve().parent / "data_hmj.db"
 ROLE_ADMIN = "Admin"
 ROLE_PETUGAS = "Petugas"
 ROLE_PEMINJAM = "Peminjam"
-ROLES = [ROLE_ADMIN, ROLE_PETUGAS, ROLE_PEMINJAM]
+# Role pemegang keputusan bisnis (dokumen revisi KPI dashboard).
+ROLE_KETUA = "Ketua HMAB"
+ROLE_KOORDINATOR = "Koordinator Inventaris"
+ROLE_BENDAHARA = "Bendahara HMAB"
+ROLES = [
+    ROLE_ADMIN, ROLE_PETUGAS, ROLE_PEMINJAM,
+    ROLE_KETUA, ROLE_KOORDINATOR, ROLE_BENDAHARA,
+]
+ROLE_KEPUTUSAN = [ROLE_KETUA, ROLE_KOORDINATOR, ROLE_BENDAHARA]
 
 # 22 tindakan utama yang diminta pada dokumen revisi.
 AKSI_UTAMA = [
@@ -69,7 +77,8 @@ HAK_AKSES = {
         "login", "logout", "lihat_dashboard",
         "tambah_barang", "ubah_barang", "lihat_barang", "update_stok",
         "lihat_peminjam", "kelola_peminjam",
-        "periksa_pengajuan", "catat_penyerahan", "catat_pengembalian",
+        "periksa_pengajuan", "setujui_pengajuan",
+        "catat_penyerahan", "catat_pengembalian",
         "periksa_kondisi", "catat_keterlambatan", "catat_kerusakan",
         "kas_masuk", "kas_keluar",
         "lihat_riwayat", "lihat_laporan",
@@ -78,6 +87,18 @@ HAK_AKSES = {
         "login", "logout", "lihat_dashboard",
         "lihat_barang", "ajukan_peminjaman", "lihat_status",
         "catat_kerusakan", "lihat_riwayat",
+    },
+    # Pemegang keputusan: hanya melihat dashboard KPI (read-only).
+    ROLE_KETUA: {
+        "login", "logout", "lihat_dashboard", "lihat_barang",
+        "lihat_riwayat", "lihat_laporan",
+    },
+    ROLE_KOORDINATOR: {
+        "login", "logout", "lihat_dashboard", "lihat_barang",
+        "lihat_riwayat", "lihat_laporan",
+    },
+    ROLE_BENDAHARA: {
+        "login", "logout", "lihat_dashboard", "lihat_laporan",
     },
 }
 
@@ -124,6 +145,13 @@ PASSWORD_DEFAULT = "admin123"
 PETUGAS_USERNAME = "petugas"
 PETUGAS_PASSWORD = "petugas123"
 PEMINJAM_PASSWORD = "peminjam123"
+# Akun demo untuk role pemegang keputusan bisnis.
+AKUN_KEPUTUSAN = [
+    (ROLE_KETUA, "ketua", "ketua123", "Ketua HMAB"),
+    (ROLE_KOORDINATOR, "koordinator", "koordinator123",
+     "Koordinator Divisi Inventaris"),
+    (ROLE_BENDAHARA, "bendahara", "bendahara123", "Bendahara HMAB"),
+]
 
 # ---------------------------------------------------------------------------
 # Koneksi dan util
@@ -446,6 +474,21 @@ def init_db(admin_username=USERNAME_DEFAULT, admin_password=PASSWORD_DEFAULT):
                         hash_password(PETUGAS_PASSWORD),
                         ROLE_PETUGAS,
                     ),
+                )
+
+        # Akun demo untuk role pemegang keputusan bisnis.
+        for role, username, password, nama in AKUN_KEPUTUSAN:
+            sudah_ada = conn.execute(
+                "SELECT COUNT(*) FROM petugas WHERE role = ?", (role,)
+            ).fetchone()[0]
+            bentrok = conn.execute(
+                "SELECT COUNT(*) FROM petugas WHERE username = ?", (username,)
+            ).fetchone()[0]
+            if sudah_ada == 0 and bentrok == 0:
+                conn.execute(
+                    """INSERT INTO petugas (username, nama, password, role)
+                       VALUES (?, ?, ?, ?)""",
+                    (username, nama, hash_password(password), role),
                 )
 
         # Data awal barang.
@@ -1720,7 +1763,7 @@ def tambah_kas(tanggal, jenis, kategori, jumlah, keterangan="",
         )
 
 
-def list_kas(jenis=None, bulan=None, pengguna=None):
+def list_kas(jenis=None, bulan=None, pengguna=None, mulai=None, selesai=None):
     if pengguna is not None and not (
         bisa(pengguna, "lihat_laporan")
         or bisa(pengguna, "kas_masuk")
@@ -1735,6 +1778,12 @@ def list_kas(jenis=None, bulan=None, pengguna=None):
     if bulan:
         sql += " AND substr(tanggal, 1, 7) = ?"
         params.append(bulan)
+    if mulai:
+        sql += " AND tanggal >= ?"
+        params.append(mulai)
+    if selesai:
+        sql += " AND tanggal <= ?"
+        params.append(selesai)
     sql += " ORDER BY tanggal DESC, id DESC"
     with koneksi() as conn:
         return conn.execute(sql, params).fetchall()
@@ -1914,6 +1963,226 @@ def ringkasan_kondisi():
                       COALESCE(SUM(jumlah_total), 0) AS unit
                FROM barang GROUP BY kondisi ORDER BY kondisi"""
         ).fetchall()
+
+
+# ---------------------------------------------------------------------------
+# KPI dashboard per role pemegang keputusan
+# ---------------------------------------------------------------------------
+
+PERIODE_KPI = ["Mingguan", "Bulanan", "Tahunan"]
+
+
+def rentang_periode(periode="Bulanan"):
+    """Rentang tanggal (mulai, selesai) untuk filter KPI dashboard."""
+    akhir = date.today()
+    if periode == "Mingguan":
+        mulai = akhir - timedelta(days=6)
+    elif periode == "Tahunan":
+        mulai = date(akhir.year, 1, 1)
+    else:
+        mulai = date(akhir.year, akhir.month, 1)
+    return mulai.isoformat(), akhir.isoformat()
+
+
+def kpi_pemanfaatan_inventaris(mulai, selesai):
+    """Tingkat pemanfaatan: unit yang dipinjam pada periode vs total unit."""
+    with koneksi() as conn:
+        total_unit = conn.execute(
+            "SELECT COALESCE(SUM(jumlah_total), 0) FROM barang"
+        ).fetchone()[0]
+        dipinjam = conn.execute(
+            """SELECT COALESCE(SUM(d.jumlah), 0)
+               FROM detail_peminjaman d
+               JOIN peminjaman p ON p.id = d.peminjaman_id
+               WHERE p.tanggal_pinjam BETWEEN ? AND ?
+                 AND p.status_pengajuan <> 'Ditolak'""",
+            (mulai, selesai),
+        ).fetchone()[0]
+        transaksi = conn.execute(
+            """SELECT COUNT(*) FROM peminjaman
+               WHERE tanggal_pinjam BETWEEN ? AND ?
+                 AND status_pengajuan <> 'Ditolak'""",
+            (mulai, selesai),
+        ).fetchone()[0]
+    total_unit = int(total_unit or 0)
+    dipinjam = int(dipinjam or 0)
+    persen = (dipinjam / total_unit * 100) if total_unit else 0.0
+    return {
+        "total_unit": total_unit,
+        "unit_dipinjam": dipinjam,
+        "persen": min(persen, 100.0),
+        "transaksi": int(transaksi or 0),
+    }
+
+
+def kpi_status_peminjaman(mulai, selesai):
+    """Jumlah pengajuan berdasarkan status pada periode tertentu."""
+    with koneksi() as conn:
+        row = conn.execute(
+            """SELECT COUNT(*) AS total,
+                      COALESCE(SUM(CASE WHEN status_pengajuan = 'Menunggu'
+                                        THEN 1 ELSE 0 END), 0) AS menunggu,
+                      COALESCE(SUM(CASE WHEN status_pengajuan = 'Disetujui'
+                                        THEN 1 ELSE 0 END), 0) AS disetujui,
+                      COALESCE(SUM(CASE WHEN status_pengajuan = 'Ditolak'
+                                        THEN 1 ELSE 0 END), 0) AS ditolak,
+                      COALESCE(SUM(CASE WHEN status IN ('Berjalan', 'Sebagian')
+                                        THEN 1 ELSE 0 END), 0) AS dipinjam,
+                      COALESCE(SUM(CASE WHEN status = 'Selesai'
+                                        THEN 1 ELSE 0 END), 0) AS selesai
+               FROM peminjaman
+               WHERE tanggal_pinjam BETWEEN ? AND ?""",
+            (mulai, selesai),
+        ).fetchone()
+    return {k: int(row[k] or 0) for k in row.keys()}
+
+
+def kpi_kerusakan_kehilangan(mulai, selesai):
+    """Jumlah dan persentase kerusakan/kehilangan pada periode tertentu."""
+    with koneksi() as conn:
+        row = conn.execute(
+            """SELECT COUNT(*) AS total,
+                      COALESCE(SUM(CASE WHEN jenis = 'Hilang'
+                                        THEN 1 ELSE 0 END), 0) AS hilang,
+                      COALESCE(SUM(CASE WHEN jenis <> 'Hilang'
+                                        THEN 1 ELSE 0 END), 0) AS rusak
+               FROM kerusakan
+               WHERE tanggal BETWEEN ? AND ? AND status <> 'Ditolak'""",
+            (mulai, selesai),
+        ).fetchone()
+        total_unit = conn.execute(
+            "SELECT COALESCE(SUM(jumlah_total), 0) FROM barang"
+        ).fetchone()[0]
+    total = int(row["total"] or 0)
+    total_unit = int(total_unit or 0)
+    persen = (total / total_unit * 100) if total_unit else 0.0
+    return {
+        "total": total,
+        "rusak": int(row["rusak"] or 0),
+        "hilang": int(row["hilang"] or 0),
+        "total_unit": total_unit,
+        "persen": persen,
+    }
+
+
+def kpi_kondisi_inventaris():
+    """Ringkasan unit inventaris menurut kondisi."""
+    per_kondisi = {
+        row["kondisi"]: int(row["unit"] or 0) for row in ringkasan_kondisi()
+    }
+    total = sum(per_kondisi.values())
+    baik = per_kondisi.get("Baik", 0)
+    return {
+        "per_kondisi": per_kondisi,
+        "total_unit": total,
+        "baik": baik,
+        "rusak": max(total - baik - per_kondisi.get("Hilang", 0), 0),
+        "hilang": per_kondisi.get("Hilang", 0),
+    }
+
+
+def kpi_ketersediaan_barang():
+    """Ketersediaan unit: tersedia, dipinjam, dan tidak dapat dipinjam."""
+    with koneksi() as conn:
+        row = conn.execute(
+            """SELECT COALESCE(SUM(jumlah_total), 0) AS total,
+                      COALESCE(SUM(jumlah_tersedia), 0) AS tersedia
+               FROM barang"""
+        ).fetchone()
+        dipinjam = conn.execute(
+            """SELECT COALESCE(SUM(d.jumlah - d.jumlah_kembali), 0)
+               FROM detail_peminjaman d
+               JOIN peminjaman p ON p.id = d.peminjaman_id
+               WHERE p.status IN ('Berjalan', 'Sebagian')"""
+        ).fetchone()[0]
+    total = int(row["total"] or 0)
+    tersedia = int(row["tersedia"] or 0)
+    dipinjam = int(dipinjam or 0)
+    return {
+        "total_unit": total,
+        "tersedia": tersedia,
+        "dipinjam": dipinjam,
+        "tidak_tersedia": max(total - tersedia - dipinjam, 0),
+    }
+
+
+def kpi_barang_populer(mulai, selesai, limit=5):
+    """Barang yang paling sering dipinjam pada periode tertentu."""
+    with koneksi() as conn:
+        return conn.execute(
+            """SELECT b.kode, b.nama,
+                      COALESCE(SUM(d.jumlah), 0) AS jumlah,
+                      COUNT(DISTINCT p.id) AS transaksi
+               FROM detail_peminjaman d
+               JOIN peminjaman p ON p.id = d.peminjaman_id
+               JOIN barang b ON b.id = d.barang_id
+               WHERE p.tanggal_pinjam BETWEEN ? AND ?
+                 AND p.status_pengajuan <> 'Ditolak'
+               GROUP BY b.id, b.kode, b.nama
+               ORDER BY jumlah DESC, b.nama
+               LIMIT ?""",
+            (mulai, selesai, int(limit)),
+        ).fetchall()
+
+
+def kpi_status_pemeriksaan():
+    """Rincian barang yang sudah/belum diperiksa setelah pengembalian."""
+    with koneksi() as conn:
+        row = conn.execute(
+            """SELECT COUNT(*) AS total,
+                      COALESCE(SUM(CASE WHEN jumlah_kembali > 0
+                                        AND TRIM(COALESCE(kondisi_kembali, '')) <> ''
+                                        THEN 1 ELSE 0 END), 0) AS sudah,
+                      COALESCE(SUM(CASE WHEN jumlah_kembali < jumlah
+                                        OR TRIM(COALESCE(kondisi_kembali, '')) = ''
+                                        THEN 1 ELSE 0 END), 0) AS belum
+               FROM detail_peminjaman"""
+        ).fetchone()
+        kondisi = conn.execute(
+            """SELECT COALESCE(NULLIF(TRIM(kondisi_kembali), ''),
+                              'Belum diperiksa') AS kondisi,
+                      COUNT(*) AS jumlah
+               FROM detail_peminjaman
+               WHERE jumlah_kembali > 0
+               GROUP BY kondisi ORDER BY jumlah DESC"""
+        ).fetchall()
+    return {
+        "total": int(row["total"] or 0),
+        "sudah": int(row["sudah"] or 0),
+        "belum": int(row["belum"] or 0),
+        "kondisi": kondisi,
+    }
+
+
+def kpi_kompensasi_belum_dibayar():
+    """Kompensasi yang masih memiliki sisa kewajiban pembayaran."""
+    with koneksi() as conn:
+        row = conn.execute(
+            """SELECT COUNT(*) AS jumlah,
+                      COALESCE(SUM(CASE WHEN nilai_kompensasi > dibayar
+                                        THEN nilai_kompensasi - dibayar
+                                        ELSE 0 END), 0) AS sisa
+               FROM kerusakan
+               WHERE status <> 'Ditolak'
+                 AND nilai_kompensasi > dibayar"""
+        ).fetchone()
+    return {"jumlah": int(row["jumlah"] or 0), "sisa": int(row["sisa"] or 0)}
+
+
+def kpi_kas(mulai, selesai):
+    """Total kas masuk, keluar, dan saldo pada periode tertentu."""
+    with koneksi() as conn:
+        row = conn.execute(
+            """SELECT COALESCE(SUM(CASE WHEN jenis = 'Masuk'
+                                       THEN jumlah ELSE 0 END), 0) AS masuk,
+                      COALESCE(SUM(CASE WHEN jenis = 'Keluar'
+                                       THEN jumlah ELSE 0 END), 0) AS keluar
+               FROM kas WHERE tanggal BETWEEN ? AND ?""",
+            (mulai, selesai),
+        ).fetchone()
+    masuk = int(row["masuk"] or 0)
+    keluar = int(row["keluar"] or 0)
+    return {"masuk": masuk, "keluar": keluar, "saldo": masuk - keluar}
 
 
 def laporan_inventaris():

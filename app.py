@@ -180,7 +180,8 @@ def halaman_login():
     st.caption("HMJ Administrasi Bisnis · Politeknik Negeri Semarang")
     st.info(
         "Masuk sesuai role Anda: **Admin/Pengurus HMJ**, **Petugas Inventaris**, "
-        "atau **Peminjam/Mahasiswa AB**. Setiap role memiliki hak akses berbeda."
+        "**Peminjam/Mahasiswa AB**, **Ketua HMAB**, **Koordinator Inventaris**, "
+        "atau **Bendahara HMAB**. Setiap role memiliki hak akses berbeda."
     )
 
     with st.form("form_login"):
@@ -212,6 +213,9 @@ def halaman_login():
             | Admin/Pengurus | `admin` | `admin123` |
             | Petugas Inventaris | `petugas` | `petugas123` |
             | Peminjam | `3.51.25.1.01` atau `peminjam` | `peminjam123` |
+            | Ketua HMAB | `ketua` | `ketua123` |
+            | Koordinator Inventaris | `koordinator` | `koordinator123` |
+            | Bendahara HMAB | `bendahara` | `bendahara123` |
 
             Akun Admin dapat diganti melalui Streamlit Secrets
             (`ADMIN_USERNAME` / `ADMIN_PASSWORD`).
@@ -276,12 +280,225 @@ def dashboard_peminjam(user):
         st.dataframe(df, hide_index=True)
 
 
+def pilih_periode(kunci):
+    periode = st.radio(
+        "Periode KPI", db.PERIODE_KPI, horizontal=True, index=1, key=kunci,
+    )
+    mulai, selesai = db.rentang_periode(periode)
+    st.caption(
+        f"Periode: **{tanggal_indo(mulai)}** s.d. **{tanggal_indo(selesai)}**"
+    )
+    return periode, mulai, selesai
+
+
+def dashboard_ketua(user):
+    st.header("🏠 Dashboard Ketua HMAB")
+    st.caption(
+        f"Selamat datang, {user['nama']}. Ringkasan strategis pemanfaatan "
+        "inventaris dan layanan peminjaman."
+    )
+    _, mulai, selesai = pilih_periode("periode_ketua")
+
+    pakai = db.kpi_pemanfaatan_inventaris(mulai, selesai)
+    status = db.kpi_status_peminjaman(mulai, selesai)
+    rusak = db.kpi_kerusakan_kehilangan(mulai, selesai)
+    kondisi = db.kpi_kondisi_inventaris()
+
+    st.subheader("Indikator Kinerja Utama")
+    k1, k2, k3, k4 = st.columns(4)
+    k1.metric("Tingkat Pemanfaatan Inventaris", f"{pakai['persen']:.1f}%")
+    k1.caption(
+        f"{pakai['unit_dipinjam']} dari {pakai['total_unit']} unit · "
+        f"{pakai['transaksi']} transaksi"
+    )
+    k2.metric("Total Pengajuan Peminjaman", status["total"])
+    k2.caption(
+        f"Menunggu {status['menunggu']} · Disetujui {status['disetujui']} · "
+        f"Dipinjam {status['dipinjam']} · Selesai {status['selesai']} · "
+        f"Ditolak {status['ditolak']}"
+    )
+    k3.metric("Tingkat Kerusakan & Kehilangan", f"{rusak['persen']:.1f}%")
+    k3.caption(
+        f"{rusak['total']} kasus · Rusak {rusak['rusak']} · "
+        f"Hilang {rusak['hilang']}"
+    )
+    k4.metric("Kondisi Inventaris Baik", f"{kondisi['baik']} unit")
+    k4.caption(
+        f"Rusak {kondisi['rusak']} · Hilang {kondisi['hilang']} · "
+        f"Total {kondisi['total_unit']} unit"
+    )
+
+    st.divider()
+    st.subheader("Rincian Status Peminjaman")
+    df_status = pd.DataFrame([
+        {"Status": "Menunggu Persetujuan", "Jumlah": status["menunggu"]},
+        {"Status": "Disetujui", "Jumlah": status["disetujui"]},
+        {"Status": "Sedang Dipinjam", "Jumlah": status["dipinjam"]},
+        {"Status": "Selesai", "Jumlah": status["selesai"]},
+        {"Status": "Ditolak", "Jumlah": status["ditolak"]},
+        {"Status": "Total Pengajuan", "Jumlah": status["total"]},
+    ])
+    st.dataframe(df_status, hide_index=True)
+
+    st.subheader("Rincian Kondisi Inventaris")
+    rows = db.ringkasan_kondisi()
+    if not rows:
+        st.caption("Belum ada data inventaris.")
+    else:
+        df = ke_dataframe(rows).rename(columns={
+            "kondisi": "Kondisi", "jenis_barang": "Jenis Barang",
+            "unit": "Unit",
+        })
+        st.dataframe(df, hide_index=True)
+
+
+def dashboard_koordinator(user):
+    st.header("🏠 Dashboard Koordinator Inventaris")
+    st.caption(
+        f"Selamat datang, {user['nama']}. Ringkasan operasional stok, "
+        "peminjaman, dan pemeriksaan barang."
+    )
+    _, mulai, selesai = pilih_periode("periode_koordinator")
+
+    sedia = db.kpi_ketersediaan_barang()
+    populer = db.kpi_barang_populer(mulai, selesai, limit=5)
+    telat = db.list_peminjaman(["Terlambat"], pengguna=user)
+    periksa = db.kpi_status_pemeriksaan()
+
+    st.subheader("Indikator Kinerja Utama")
+    k1, k2, k3, k4 = st.columns(4)
+    k1.metric("Ketersediaan Barang", f"{sedia['tersedia']} unit")
+    k1.caption(
+        f"Dipinjam {sedia['dipinjam']} · Tidak tersedia "
+        f"{sedia['tidak_tersedia']} · Total {sedia['total_unit']} unit"
+    )
+    if populer:
+        puncak = populer[0]
+        k2.metric("Barang Paling Sering Dipinjam", puncak["nama"])
+        k2.caption(
+            f"{puncak['jumlah']} unit · {puncak['transaksi']} transaksi"
+        )
+    else:
+        k2.metric("Barang Paling Sering Dipinjam", "-")
+        k2.caption("Belum ada data pada periode ini.")
+    k3.metric("Pengembalian Terlambat", len(telat))
+    k3.caption(
+        "Perlu tindak lanjut" if telat else "Tidak ada keterlambatan"
+    )
+    k4.metric("Rincian Sudah Diperiksa", periksa["sudah"])
+    k4.caption(
+        f"Belum diperiksa {periksa['belum']} · Total "
+        f"{periksa['total']} rincian"
+    )
+
+    st.divider()
+    st.subheader("Barang Paling Sering Dipinjam")
+    if not populer:
+        st.caption("Belum ada peminjaman pada periode ini.")
+    else:
+        df = ke_dataframe(populer).rename(columns={
+            "kode": "Kode", "nama": "Nama Barang", "jumlah": "Unit Dipinjam",
+            "transaksi": "Jumlah Transaksi",
+        })
+        st.dataframe(df, hide_index=True)
+
+    st.subheader("Pengembalian Terlambat")
+    if not telat:
+        st.success("✅ Tidak ada pengembalian yang terlambat.")
+    else:
+        df = ke_dataframe(telat)[[
+            "id", "nama", "nim", "batas_kembali", "hari_terlambat",
+        ]].rename(columns={
+            "id": "ID", "nama": "Peminjam", "nim": "NIM",
+            "batas_kembali": "Batas Kembali",
+            "hari_terlambat": "Hari Terlambat",
+        })
+        df = format_tanggal(df, ["Batas Kembali"])
+        st.dataframe(df, hide_index=True)
+
+    st.subheader("Status Pemeriksaan Barang")
+    rows = periksa["kondisi"]
+    if not rows:
+        st.caption("Belum ada barang yang diperiksa setelah pengembalian.")
+    else:
+        df = ke_dataframe(rows).rename(columns={
+            "kondisi": "Kondisi Setelah Kembali", "jumlah": "Rincian Barang",
+        })
+        st.dataframe(df, hide_index=True)
+
+    st.subheader("Ketersediaan Stok")
+    barang = db.list_barang()
+    if not barang:
+        st.caption("Belum ada data barang.")
+    else:
+        df = ke_dataframe(barang)[[
+            "kode", "nama", "kategori", "jumlah_total", "jumlah_tersedia",
+            "kondisi", "status",
+        ]].rename(columns={
+            "kode": "Kode", "nama": "Nama Barang", "kategori": "Kategori",
+            "jumlah_total": "Total", "jumlah_tersedia": "Tersedia",
+            "kondisi": "Kondisi", "status": "Status",
+        })
+        st.dataframe(df, hide_index=True)
+
+
+def dashboard_bendahara(user):
+    st.header("🏠 Dashboard Bendahara HMAB")
+    st.caption(
+        f"Selamat datang, {user['nama']}. Ringkasan arus kas dan "
+        "kompensasi inventaris."
+    )
+    _, mulai, selesai = pilih_periode("periode_bendahara")
+
+    kas = db.kpi_kas(mulai, selesai)
+    komp = db.kpi_kompensasi_belum_dibayar()
+
+    st.subheader("Indikator Kinerja Utama")
+    k1, k2, k3, k4 = st.columns(4)
+    k1.metric("Total Kas Masuk", rupiah(kas["masuk"]))
+    k1.caption("Penerimaan pada periode ini")
+    k2.metric("Total Kas Keluar", rupiah(kas["keluar"]))
+    k2.caption("Pengeluaran pada periode ini")
+    k3.metric("Kompensasi Belum Dibayar", rupiah(komp["sisa"]))
+    k3.caption(f"{komp['jumlah']} kasus masih memiliki sisa")
+    k4.metric("Ringkasan Saldo Kas", rupiah(kas["saldo"]))
+    k4.caption("Kas masuk - kas keluar")
+
+    st.divider()
+    st.subheader("Arus Kas Periode Ini")
+    rows = db.list_kas(pengguna=user, mulai=mulai, selesai=selesai)
+    if not rows:
+        st.caption("Belum ada pencatatan kas pada periode ini.")
+    else:
+        df = ke_dataframe(rows).rename(columns={
+            "id": "ID", "tanggal": "Tanggal", "jenis": "Jenis",
+            "kategori": "Kategori", "jumlah": "Jumlah",
+            "keterangan": "Keterangan", "petugas": "Petugas",
+        })
+        df["Jumlah"] = df["Jumlah"].map(rupiah)
+        df = format_tanggal(df, ["Tanggal"])
+        st.dataframe(
+            df[["ID", "Tanggal", "Jenis", "Kategori", "Jumlah",
+                "Keterangan", "Petugas"]],
+            hide_index=True,
+        )
+
+
 def halaman_dashboard():
     if not boleh("lihat_dashboard"):
         return
     user = pengguna()
     if user["role"] == db.ROLE_PEMINJAM:
         dashboard_peminjam(user)
+        return
+    if user["role"] == db.ROLE_KETUA:
+        dashboard_ketua(user)
+        return
+    if user["role"] == db.ROLE_KOORDINATOR:
+        dashboard_koordinator(user)
+        return
+    if user["role"] == db.ROLE_BENDAHARA:
+        dashboard_bendahara(user)
         return
 
     st.header("🏠 Dashboard")
@@ -955,8 +1172,9 @@ def halaman_pengajuan():
                         st.error(str(e))
             else:
                 st.info(
-                    "Petugas dapat memeriksa pengajuan. Persetujuan/penolakan "
-                    "dilakukan oleh Admin/Pengurus HMJ."
+                    "Role Anda hanya dapat memeriksa pengajuan. "
+                    "Persetujuan/penolakan dilakukan oleh Admin/Pengurus atau "
+                    "Petugas yang diberi penugasan."
                 )
 
     with tab_semua:
@@ -1855,10 +2073,17 @@ def halaman_akses():
             "daftar_akun.csv", "unduh_akun",
         )
         jumlah = df["Role"].value_counts()
-        c1, c2, c3 = st.columns(3)
-        c1.metric("Admin", int(jumlah.get(db.ROLE_ADMIN, 0)))
-        c2.metric("Petugas", int(jumlah.get(db.ROLE_PETUGAS, 0)))
-        c3.metric("Peminjam", int(jumlah.get(db.ROLE_PEMINJAM, 0)))
+        baris1 = st.columns(3)
+        baris1[0].metric("Admin", int(jumlah.get(db.ROLE_ADMIN, 0)))
+        baris1[1].metric("Petugas", int(jumlah.get(db.ROLE_PETUGAS, 0)))
+        baris1[2].metric("Peminjam", int(jumlah.get(db.ROLE_PEMINJAM, 0)))
+        baris2 = st.columns(3)
+        baris2[0].metric("Ketua HMAB",
+                         int(jumlah.get(db.ROLE_KETUA, 0)))
+        baris2[1].metric("Koordinator Inventaris",
+                         int(jumlah.get(db.ROLE_KOORDINATOR, 0)))
+        baris2[2].metric("Bendahara HMAB",
+                         int(jumlah.get(db.ROLE_BENDAHARA, 0)))
 
     with tab_tambah:
         peminjam_rows = db.list_peminjam(pengguna=user)
@@ -1957,11 +2182,15 @@ def halaman_akses():
                 "Admin": "✓" if db.bisa({"role": db.ROLE_ADMIN}, aksi) else "–",
                 "Petugas": "✓" if db.bisa({"role": db.ROLE_PETUGAS}, aksi) else "–",
                 "Peminjam": "✓" if db.bisa({"role": db.ROLE_PEMINJAM}, aksi) else "–",
+                "Ketua": "✓" if db.bisa({"role": db.ROLE_KETUA}, aksi) else "–",
+                "Koordinator": "✓" if db.bisa({"role": db.ROLE_KOORDINATOR}, aksi) else "–",
+                "Bendahara": "✓" if db.bisa({"role": db.ROLE_BENDAHARA}, aksi) else "–",
             })
         st.dataframe(pd.DataFrame(data), hide_index=True)
         st.caption(
-            "Pembatasan role juga diterapkan di backend (`db.pastikan`), "
-            "bukan hanya menyembunyikan menu."
+            "Role Ketua, Koordinator, dan Bendahara hanya memiliki akses "
+            "dashboard KPI (read-only). Pembatasan role juga diterapkan di "
+            "backend (`db.pastikan`), bukan hanya menyembunyikan menu."
         )
 
 
@@ -2041,6 +2270,9 @@ MENU_ROLE = {
     db.ROLE_PEMINJAM: [
         "dashboard", "barang", "ajukan", "status", "kerusakan", "riwayat",
     ],
+    db.ROLE_KETUA: ["dashboard"],
+    db.ROLE_KOORDINATOR: ["dashboard"],
+    db.ROLE_BENDAHARA: ["dashboard"],
 }
 
 
@@ -2078,10 +2310,13 @@ with st.sidebar:
     pilihan_label = st.radio(
         "Menu", list(label_menu.values()), label_visibility="collapsed"
     )
-    st.caption(
-        "Alur: **Ajukan** → **Persetujuan** → **Penyerahan** → "
-        "**Pengembalian**"
-    )
+    if role in db.ROLE_KEPUTUSAN:
+        st.caption("Akses: **Dashboard KPI** (read-only)")
+    else:
+        st.caption(
+            "Alur: **Ajukan** → **Persetujuan** → **Penyerahan** → "
+            "**Pengembalian**"
+        )
     pilihan_menu = next(
         k for k, v in label_menu.items() if v == pilihan_label
     )
