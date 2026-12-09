@@ -18,7 +18,7 @@ hanya menyembunyikan menu.
 | Role | Cakupan utama |
 |---|---|
 | **Admin / Pengurus HMJ** | Akses penuh: kelola akun & role, barang, peminjam, menyetujui/menolak pengajuan, menyetujui kompensasi, kas, laporan, dan audit trail. |
-| **Petugas Inventaris** | Kelola barang & stok, data peminjam, memeriksa dan menyetujui/menolak pengajuan sesuai penugasan, mencatat penyerahan/pengembalian, mencatat kerusakan, kas masuk/keluar, riwayat, dan laporan. Tidak dapat mengelola akun atau melihat audit. |
+| **Petugas Inventaris** | Kelola barang & stok, data peminjam, mencatat peminjaman atas nama peminjam, memeriksa dan menyetujui/menolak pengajuan sesuai penugasan, mencatat penyerahan/pengembalian, mencatat kerusakan, kas masuk/keluar, riwayat, dan laporan. Tidak dapat mengelola akun atau melihat audit. |
 | **Peminjam / Mahasiswa AB** | Melihat barang tersedia, mengajukan peminjaman untuk dirinya sendiri, memantau status pengajuan, melaporkan kerusakan/kehilangan, dan melihat riwayat miliknya. |
 
 ### Role pemegang keputusan bisnis (read-only)
@@ -40,7 +40,7 @@ hanya menyembunyikan menu.
 | 5 | Mengubah data barang | ✓ | ✓ | – |
 | 6 | Melihat data dan ketersediaan barang | ✓ | ✓ | ✓ |
 | 7 | Memperbarui jumlah stok | ✓ | ✓ | – |
-| 8 | Mengajukan peminjaman | ✓ | – | ✓ |
+| 8 | Mengajukan atau mencatat peminjaman | ✓ | ✓ | ✓ |
 | 9 | Melihat status pengajuan | ✓ | ✓ | ✓ |
 | 10 | Memeriksa pengajuan peminjaman | ✓ | ✓ | – |
 | 11 | Menyetujui atau menolak pengajuan | ✓ | ✓ (sesuai penugasan) | – |
@@ -84,8 +84,9 @@ Matriks ini juga dapat dilihat langsung di aplikasi pada menu
 - **Inventaris**: kode, nama, kategori, stok total/tersedia, kondisi, lokasi,
   harga barang baru, dan estimasi biaya perbaikan.
 - **Alur pengajuan berjenjang**:
-  `Menunggu` → Admin/Pengurus menyetujui atau menolak → Petugas menyerahkan
-  (stok berkurang) → Petugas mencatat pengembalian.
+  Peminjam **mengajukan**, atau Admin/Petugas **mencatat peminjaman** atas nama
+  peminjam → Admin/Pengurus atau Petugas menyetujui atau menolak → Petugas
+  menyerahkan (stok berkurang) → Petugas mencatat pengembalian.
 - **Stok otomatis**: berkurang saat barang diserahkan; bertambah saat kembali
   layak. Barang rusak/hilang berstatus sendiri dan **tidak** dihitung sebagai
   stok tersedia.
@@ -202,7 +203,9 @@ Aplikasi akan terbuka di `http://localhost:8501`.
 ## Alur Penggunaan Singkat
 
 1. **Peminjam** login → menu **Ajukan Peminjaman** → pilih barang, tanggal, dan
-   tujuan → kirim pengajuan (status `Menunggu`).
+   tujuan → kirim pengajuan (status `Menunggu`). Admin/Petugas juga dapat
+   memakai menu **Catat Peminjaman** untuk mencatat peminjaman atas nama
+   peminjam.
 2. **Admin/Pengurus atau Petugas (sesuai penugasan)** login → menu
    **Pengajuan** → periksa → setujui/tolak.
 3. **Petugas** login → menu **Penyerahan** → serahkan barang (stok berkurang).

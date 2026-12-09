@@ -979,11 +979,20 @@ def halaman_ajukan():
     if not boleh("ajukan_peminjaman"):
         return
     user = pengguna()
-    st.header("📝 Ajukan Peminjaman")
-    st.caption(
-        "Satu pengajuan dapat memuat beberapa barang. Stok baru dipotong "
-        "setelah pengajuan disetujui Admin dan barang diserahkan Petugas."
-    )
+    mencatat = user["role"] != db.ROLE_PEMINJAM
+    st.header("📝 Catat Peminjaman" if mencatat else "📝 Ajukan Peminjaman")
+    if mencatat:
+        st.caption(
+            "Catat peminjaman atas nama peminjam. Stok baru dipotong setelah "
+            "pengajuan disetujui Admin/Pengurus atau Petugas sesuai penugasan "
+            "dan barang diserahkan Petugas."
+        )
+    else:
+        st.caption(
+            "Satu pengajuan dapat memuat beberapa barang. Stok baru dipotong "
+            "setelah pengajuan disetujui Admin/Pengurus atau Petugas sesuai "
+            "penugasan dan barang diserahkan Petugas."
+        )
 
     if user["role"] == db.ROLE_PEMINJAM:
         data_peminjam = db.get_peminjam(user["peminjam_id"])
@@ -1048,7 +1057,8 @@ def halaman_ajukan():
                 )
 
     st.divider()
-    if st.button("Kirim Pengajuan", type="primary", key="simpan_peminjaman"):
+    tombol_simpan = "Simpan Pencatatan" if mencatat else "Kirim Pengajuan"
+    if st.button(tombol_simpan, type="primary", key="simpan_peminjaman"):
         if not tujuan.strip():
             st.error("Tujuan penggunaan wajib diisi.")
         elif batas_kembali < tgl_pinjam:
@@ -1066,8 +1076,15 @@ def halaman_ajukan():
                     if key == "pinjam_barang" or key.startswith("pinjam_qty_"):
                         del st.session_state[key]
                 flash(
-                    f"Pengajuan #{baru} berhasil dikirim dan menunggu "
-                    "persetujuan Admin/Pengurus."
+                    (
+                        f"Pencatatan peminjaman #{baru} berhasil disimpan dan "
+                        "menunggu persetujuan Admin/Pengurus atau Petugas "
+                        "sesuai penugasan."
+                    ) if mencatat else (
+                        f"Pengajuan #{baru} berhasil dikirim dan menunggu "
+                        "persetujuan Admin/Pengurus atau Petugas sesuai "
+                        "penugasan."
+                    )
                 )
                 st.rerun()
             except (ValueError, PermissionError) as e:
@@ -2264,7 +2281,7 @@ MENU_ROLE = {
         "riwayat", "laporan", "akses", "audit",
     ],
     db.ROLE_PETUGAS: [
-        "dashboard", "barang", "peminjam", "pengajuan", "penyerahan",
+        "dashboard", "barang", "peminjam", "ajukan", "pengajuan", "penyerahan",
         "pengembalian", "kerusakan", "keuangan", "riwayat", "laporan",
     ],
     db.ROLE_PEMINJAM: [
@@ -2302,7 +2319,15 @@ MENU["status"] = ("📌 Status Pengajuan", halaman_status_peminjam)
 user = pengguna()
 role = user["role"]
 kunci_menu = MENU_ROLE.get(role, ["dashboard"])
-label_menu = {k: MENU[k][0] for k in kunci_menu}
+# Admin/Petugas mencatat peminjaman atas nama peminjam, bukan mengajukan
+# untuk dirinya sendiri; Peminjam tetap memakai label "Ajukan Peminjaman".
+LABEL_KHUSUS = {
+    (db.ROLE_ADMIN, "ajukan"): "📝 Catat Peminjaman",
+    (db.ROLE_PETUGAS, "ajukan"): "📝 Catat Peminjaman",
+}
+label_menu = {
+    k: LABEL_KHUSUS.get((role, k), MENU[k][0]) for k in kunci_menu
+}
 
 with st.sidebar:
     st.markdown("## 📦 Peminjaman Barang")
@@ -2312,9 +2337,14 @@ with st.sidebar:
     )
     if role in db.ROLE_KEPUTUSAN:
         st.caption("Akses: **Dashboard KPI** (read-only)")
-    else:
+    elif role == db.ROLE_PEMINJAM:
         st.caption(
             "Alur: **Ajukan** → **Persetujuan** → **Penyerahan** → "
+            "**Pengembalian**"
+        )
+    else:
+        st.caption(
+            "Alur: **Catat** → **Persetujuan** → **Penyerahan** → "
             "**Pengembalian**"
         )
     pilihan_menu = next(
