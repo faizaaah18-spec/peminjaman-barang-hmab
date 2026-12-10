@@ -414,7 +414,7 @@ def dashboard_koordinator(user):
     k3.caption(
         "Perlu tindak lanjut" if telat else "Tidak ada keterlambatan"
     )
-    k4.metric("Rincian Sudah Diperiksa", periksa["sudah"])
+    k4.metric("Status Pemeriksaan Barang", periksa["sudah"])
     k4.caption(
         f"Belum diperiksa {periksa['belum']} · Total "
         f"{periksa['total']} rincian"
