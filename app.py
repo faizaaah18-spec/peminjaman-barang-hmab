@@ -259,6 +259,35 @@ def dashboard_peminjam(user):
     st.divider()
     st.subheader("2. Peminjaman Aktif Saya")
     tabel_transaksi(aktif)
+    if aktif:
+        perlu = [l for l in aktif if int(l["permintaan_kembali"] or 0) == 0]
+        sudah = [l for l in aktif if int(l["permintaan_kembali"] or 0) == 1]
+        if sudah:
+            st.success(
+                f"📤 {len(sudah)} peminjaman sudah diajukan pengembaliannya. "
+                "Tunggu petugas memproses saat barang diserahkan."
+            )
+        if perlu:
+            st.warning(
+                f"Ada {len(perlu)} peminjaman aktif yang belum diajukan "
+                "pengembaliannya."
+            )
+            for loan in perlu:
+                label = (
+                    f"Ajukan Pengembalian #{loan['id']} — "
+                    f"{tanggal_indo(loan['tanggal_pinjam'])} "
+                    f"(batas {tanggal_indo(loan['batas_kembali'])})"
+                )
+                if st.button(label, key=f"dash_kembali_{loan['id']}"):
+                    try:
+                        db.ajukan_pengembalian(loan["id"], pengguna=user)
+                        flash(
+                            f"Permintaan pengembalian transaksi #{loan['id']} "
+                            "berhasil dikirim."
+                        )
+                        st.rerun()
+                    except (ValueError, PermissionError) as e:
+                        st.error(str(e))
 
     st.divider()
     st.subheader("3. Status Pengajuan Terbaru")
@@ -1303,11 +1332,13 @@ def halaman_pengembalian():
         st.info("Tidak ada transaksi yang menunggu pengembalian.")
         return
 
-    opsi = {
-        l["id"]: f'#{l["id"]} — {l["nama"]} ({l["nim"]}) · batas '
-                 f'{tanggal_indo(l["batas_kembali"])}'
-        for l in loans
-    }
+    opsi = {}
+    for l in loans:
+        tanda = " · 📤 diminta kembali" if int(l["permintaan_kembali"] or 0) == 1 else ""
+        opsi[l["id"]] = (
+            f'#{l["id"]} — {l["nama"]} ({l["nim"]}) · batas '
+            f'{tanggal_indo(l["batas_kembali"])}{tanda}'
+        )
     pilihan = st.selectbox(
         "Pilih transaksi", list(opsi), format_func=lambda i: opsi[i],
         key="kembali_pilih",
@@ -1315,6 +1346,13 @@ def halaman_pengembalian():
     loan = db.get_peminjaman(pilihan)
     detail = db.detail_peminjaman(pilihan)
     hari_ini = date.today().isoformat()
+    if int(loan["permintaan_kembali"] or 0) == 1:
+        tgl = tanggal_indo(loan["tanggal_permintaan_kembali"]) or "-"
+        cat = (loan["catatan_permintaan_kembali"] or "").strip()
+        pesan = f"📤 Peminjam mengajukan pengembalian pada {tgl}."
+        if cat:
+            pesan += f" Catatan: {cat}"
+        st.info(pesan)
 
     c1, c2, c3 = st.columns(3)
     c1.metric("Peminjam", loan["nama"])
@@ -2149,7 +2187,10 @@ def halaman_akses():
         return
     user = pengguna()
     st.header("🔐 Akun & Role")
-    st.caption("Kelola akun pengguna, role, dan lihat matriks 22 tindakan.")
+    st.caption(
+        "Kelola akun pengguna, role, dan lihat matriks "
+        f"{len(db.AKSI_UTAMA)} tindakan."
+    )
 
     tab_daftar, tab_tambah, tab_ubah, tab_matriks = st.tabs(
         ["📋 Daftar Akun", "➕ Tambah Akun", "✏️ Ubah / Hapus", "🧭 Matriks Hak Akses"]
@@ -2316,6 +2357,8 @@ def halaman_akses():
             ("Melihat riwayat peminjaman", "Semua transaksi",
              "Sesuai tugas", "Milik sendiri"),
             ("Melaporkan kerusakan barang", "Boleh", "Boleh", "Boleh"),
+            ("Mengajukan pengembalian barang", "Tidak untuk fungsi admin",
+             "Tidak untuk fungsi petugas", "Boleh"),
         ]
         st.dataframe(
             pd.DataFrame(
@@ -2371,6 +2414,72 @@ def halaman_audit():
 # Navigasi berbasis role
 # ---------------------------------------------------------------------------
 
+
+def halaman_ajukan_pengembalian():
+    if not boleh("ajukan_pengembalian"):
+        return
+    user = pengguna()
+    st.header("📤 Ajukan Pengembalian")
+    st.caption(
+        "Ajukan pengembalian untuk barang yang sedang Anda pinjam. "
+        "Petugas akan memproses pengembalian saat barang diterima."
+    )
+    loans = db.list_peminjaman(pengguna=user)
+    aktif = [
+        l for l in loans
+        if l["status_tampil"] in ("Berjalan", "Sebagian", "Terlambat")
+    ]
+    if not aktif:
+        st.info("Tidak ada peminjaman aktif yang perlu dikembalikan.")
+        return
+
+    for loan in aktif:
+        sudah = int(loan["permintaan_kembali"] or 0) == 1
+        judul = (
+            f"#{loan['id']} — {tanggal_indo(loan['tanggal_pinjam'])} "
+            f"s.d. {tanggal_indo(loan['batas_kembali'])} · {loan['status_tampil']}"
+        )
+        with st.expander(judul, expanded=not sudah):
+            detail = db.detail_peminjaman(loan["id"])
+            if detail:
+                df = ke_dataframe(detail)[["nama", "jumlah", "jumlah_kembali"]]
+                df["Sisa"] = df["jumlah"] - df["jumlah_kembali"]
+                df = df.rename(columns={
+                    "nama": "Barang", "jumlah": "Dipinjam",
+                    "jumlah_kembali": "Sudah Kembali",
+                })
+                st.dataframe(df[["Barang", "Dipinjam", "Sudah Kembali", "Sisa"]],
+                             hide_index=True)
+            if sudah:
+                tgl = tanggal_indo(loan["tanggal_permintaan_kembali"]) or "-"
+                st.success(f"Permintaan pengembalian sudah dikirim ({tgl}).")
+                cat = (loan["catatan_permintaan_kembali"] or "").strip()
+                if cat:
+                    st.caption(f"Catatan: {cat}")
+            else:
+                catatan = st.text_input(
+                    "Catatan untuk petugas (opsional)",
+                    key=f"catatan_kembali_{loan['id']}",
+                    placeholder="Contoh: barang akan dikembalikan besok pagi",
+                )
+                if st.button(
+                    "Ajukan Pengembalian",
+                    key=f"ajukan_kembali_{loan['id']}",
+                    type="primary",
+                ):
+                    try:
+                        db.ajukan_pengembalian(
+                            loan["id"], catatan=catatan, pengguna=user
+                        )
+                        flash(
+                            f"Permintaan pengembalian untuk transaksi #{loan['id']} "
+                            "berhasil dikirim."
+                        )
+                        st.rerun()
+                    except (ValueError, PermissionError) as e:
+                        st.error(str(e))
+
+
 MENU = {
     "dashboard": ("🏠 Dashboard", halaman_dashboard),
     "barang": ("📦 Data Barang", halaman_barang),
@@ -2387,6 +2496,7 @@ MENU = {
     "akses": ("🔐 Akun & Role", halaman_akses),
     "audit": ("🧾 Audit Trail", halaman_audit),
     "status": ("📌 Status Pengajuan", None),
+    "ajukan_pengembalian": ("📤 Ajukan Pengembalian", halaman_ajukan_pengembalian),
 }
 
 MENU_ROLE = {
@@ -2400,7 +2510,8 @@ MENU_ROLE = {
         "pengembalian", "kerusakan", "keuangan", "riwayat", "laporan",
     ],
     db.ROLE_PEMINJAM: [
-        "dashboard", "barang", "ajukan", "status", "kerusakan", "riwayat",
+        "dashboard", "barang", "ajukan", "status", "ajukan_pengembalian",
+        "kerusakan", "riwayat",
     ],
     db.ROLE_KETUA: ["dashboard"],
     db.ROLE_KOORDINATOR: ["dashboard"],

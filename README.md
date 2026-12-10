@@ -56,6 +56,7 @@ hanya menyembunyikan menu.
 | 21 | Melihat riwayat transaksi | ✓ | ✓ | ✓ (milik sendiri) |
 | 22 | Melihat dan mencetak laporan inventaris serta keuangan | ✓ | ✓ | – |
 | 23 | Melihat audit trail / riwayat aktivitas internal | ✓ | – | – |
+| 24 | Mengajukan pengembalian barang | – | – | ✓ |
 
 Matriks ini juga dapat dilihat langsung di aplikasi pada menu
 **🔐 Akun & Role → 🧭 Matriks Hak Akses**.
@@ -74,6 +75,7 @@ Matriks ini juga dapat dilihat langsung di aplikasi pada menu
 | 8 | Mengajukan peminjaman | Tidak untuk fungsi admin | Tidak untuk fungsi petugas | Boleh |
 | 9 | Melihat riwayat peminjaman | Semua transaksi | Sesuai tugas | Milik sendiri |
 | 10 | Melaporkan kerusakan barang | Boleh | Boleh | Boleh |
+| 11 | Mengajukan pengembalian barang | Tidak untuk fungsi admin | Tidak untuk fungsi petugas | Boleh |
 
 ## Fitur
 
@@ -89,6 +91,8 @@ Matriks ini juga dapat dilihat langsung di aplikasi pada menu
   5. **Keuangan Bulan Ini** — kas masuk, kas keluar, dan selisih bersih.
 - **Dashboard khusus peminjam** juga bernomor: 1) Ringkasan Saya,
   2) Peminjaman Aktif Saya, 3) Status Pengajuan Terbaru, 4) Barang Tersedia.
+  Pada bagian **Peminjaman Aktif Saya** tersedia tombol **Ajukan Pengembalian**
+  untuk setiap transaksi yang belum diminta kembali.
 - **Dashboard KPI per role pemegang keputusan** dengan pilihan periode
   mingguan/bulanan/tahunan, dihitung dari data nyata aplikasi:
   - **Ketua HMAB** — tingkat pemanfaatan inventaris, ringkasan status
@@ -106,7 +110,10 @@ Matriks ini juga dapat dilihat langsung di aplikasi pada menu
 - **Alur pengajuan berjenjang**:
   Peminjam **mengajukan**, atau Admin/Petugas **mencatat peminjaman** atas nama
   peminjam → Admin/Pengurus atau Petugas menyetujui atau menolak → Petugas
-  menyerahkan (stok berkurang) → Petugas mencatat pengembalian.
+  menyerahkan (stok berkurang) → Peminjam dapat **mengajukan pengembalian**
+  (menu **Ajukan Pengembalian** atau tombol di dashboard) → Petugas memproses
+  pengembalian beserta kondisi barang. Permintaan pengembalian ditandai
+  **📤 diminta kembali** pada halaman Pengembalian Petugas.
 - **Stok otomatis**: berkurang saat barang diserahkan; bertambah saat kembali
   layak. Barang rusak/hilang berstatus sendiri dan **tidak** dihitung sebagai
   stok tersedia.
@@ -234,13 +241,17 @@ Aplikasi akan terbuka di `http://localhost:8501`.
 2. **Admin/Pengurus atau Petugas (sesuai penugasan)** login → menu
    **Pengajuan** → periksa → setujui/tolak.
 3. **Petugas** login → menu **Penyerahan** → serahkan barang (stok berkurang).
-4. **Petugas** mencatat **Pengembalian** beserta kondisi barang. Jika rusak/hilang,
-   laporan kompensasi dibuat dengan status `Menunggu Persetujuan`.
-5. **Admin/Pengurus** membuka menu **Kompensasi** → nominal otomatis sudah
+4. **Peminjam** dapat membuka menu **Ajukan Pengembalian** (atau tombol pada
+   dashboard) untuk memberi tahu Petugas bahwa barang siap dikembalikan.
+   Permintaan ini belum mengubah stok; stok baru kembali saat Petugas memproses.
+5. **Petugas** membuka menu **Pengembalian** (transaksi yang diminta tampil dengan
+   tanda **📤 diminta kembali**) → mencatat pengembalian beserta kondisi barang.
+   Jika rusak/hilang, laporan kompensasi dibuat dengan status `Menunggu Persetujuan`.
+6. **Admin/Pengurus** membuka menu **Kompensasi** → nominal otomatis sudah
    terisi dari data barang → setujui → catat pembayaran (masuk sebagai kas masuk).
-6. **Petugas/Admin** mencatat biaya perbaikan/pembelian di menu **Keuangan**
+7. **Petugas/Admin** mencatat biaya perbaikan/pembelian di menu **Keuangan**
    sebagai kas keluar bila uang benar-benar dikeluarkan.
-7. **Admin** memantau seluruh aktivitas di **Audit Trail**.
+8. **Admin** memantau seluruh aktivitas di **Audit Trail**.
 
 ## Struktur File
 

@@ -49,6 +49,7 @@ AKSI_UTAMA = [
     ("periksa_pengajuan", "Memeriksa pengajuan peminjaman"),
     ("setujui_pengajuan", "Menyetujui atau menolak pengajuan"),
     ("catat_penyerahan", "Mencatat penyerahan barang"),
+    ("ajukan_pengembalian", "Mengajukan pengembalian barang"),
     ("catat_pengembalian", "Mencatat pengembalian barang"),
     ("periksa_kondisi", "Memeriksa dan memperbarui kondisi barang"),
     ("catat_keterlambatan", "Mencatat keterlambatan pengembalian"),
@@ -75,7 +76,7 @@ AKSI = dict(AKSI_UTAMA + AKSI_TAMBAHAN)
 HAK_AKSES = {
     # Admin/Pengurus mencatat peminjaman, bukan mengajukan untuk dirinya
     # sendiri (lihat Batas Kewenangan pada laporan revisi role).
-    ROLE_ADMIN: set(AKSI) - {"ajukan_peminjaman"},
+    ROLE_ADMIN: set(AKSI) - {"ajukan_peminjaman", "ajukan_pengembalian"},
     ROLE_PETUGAS: {
         "login", "logout", "lihat_dashboard",
         "tambah_barang", "ubah_barang", "lihat_barang", "update_stok",
@@ -90,6 +91,7 @@ HAK_AKSES = {
     ROLE_PEMINJAM: {
         "login", "logout", "lihat_dashboard",
         "lihat_barang", "ajukan_peminjaman", "lihat_status",
+        "ajukan_pengembalian",
         "catat_kerusakan", "lihat_riwayat",
     },
     # Pemegang keputusan: hanya melihat dashboard KPI (read-only).
@@ -416,6 +418,15 @@ def init_db(admin_username=USERNAME_DEFAULT, admin_password=PASSWORD_DEFAULT):
         tambah_kolom(
             "peminjaman", "tanggal_keterlambatan",
             "TEXT NOT NULL DEFAULT ''",
+        )
+        tambah_kolom(
+            "peminjaman", "permintaan_kembali", "INTEGER NOT NULL DEFAULT 0"
+        )
+        tambah_kolom(
+            "peminjaman", "tanggal_permintaan_kembali", "TEXT NOT NULL DEFAULT ''"
+        )
+        tambah_kolom(
+            "peminjaman", "catatan_permintaan_kembali", "TEXT NOT NULL DEFAULT ''"
         )
 
         # Isi harga default hanya jika belum diubah pengguna.
@@ -1360,6 +1371,52 @@ def catat_keterlambatan(peminjaman_id, catatan, pengguna=None):
         )
 
 
+def ajukan_pengembalian(peminjaman_id, catatan="", pengguna=None):
+    """Peminjam mengajukan permintaan pengembalian barang."""
+    pastikan(pengguna, "ajukan_pengembalian")
+    with koneksi() as conn:
+        peminjaman = conn.execute(
+            """SELECT p.*, m.nama AS nama_peminjam, m.nim
+               FROM peminjaman p
+               JOIN peminjam m ON m.id = p.peminjam_id
+               WHERE p.id = ?""",
+            (peminjaman_id,),
+        ).fetchone()
+        if peminjaman is None:
+            raise ValueError("Data peminjaman tidak ditemukan.")
+        if _role_pengguna(pengguna) == ROLE_PEMINJAM:
+            milik = _ambil(pengguna, "peminjam_id")
+            if milik is None or int(milik) != int(peminjaman["peminjam_id"]):
+                raise PermissionError(
+                    "Peminjam hanya dapat mengajukan pengembalian untuk "
+                    "peminjamannya sendiri."
+                )
+        if peminjaman["status_pengajuan"] != "Disetujui":
+            raise ValueError(
+                "Pengajuan pengembalian hanya untuk peminjaman yang sudah disetujui."
+            )
+        if peminjaman["status"] in ("Selesai", "Ditolak"):
+            raise ValueError("Transaksi ini sudah selesai atau ditolak.")
+        if int(peminjaman["permintaan_kembali"] or 0) == 1:
+            raise ValueError("Permintaan pengembalian untuk transaksi ini sudah dikirim.")
+
+        tanggal = date.today().isoformat()
+        conn.execute(
+            """UPDATE peminjaman
+               SET permintaan_kembali = 1,
+                   tanggal_permintaan_kembali = ?,
+                   catatan_permintaan_kembali = ?
+               WHERE id = ?""",
+            (tanggal, str(catatan).strip(), peminjaman_id),
+        )
+        _tulis_audit(
+            conn, pengguna, "ajukan_pengembalian",
+            f"Mengajukan pengembalian peminjaman #{peminjaman_id}.",
+            {"peminjaman_id": peminjaman_id, "tanggal": tanggal,
+             "catatan": str(catatan).strip()},
+        )
+
+
 def proses_pengembalian(peminjaman_id, tanggal_kembali, items, pengguna=None):
     """items: list dict {detail_id, jumlah, kondisi, tindak_lanjut, bukti}.
 
@@ -1520,6 +1577,8 @@ def list_peminjaman(status=None, cari="", pengguna=None, peminjam_id=None):
                    p.status_pengajuan, p.status_penyerahan,
                    p.tanggal_penyerahan, p.petugas_serah,
                    p.catatan_keterlambatan, p.tanggal_keterlambatan,
+                   p.permintaan_kembali, p.tanggal_permintaan_kembali,
+                   p.catatan_permintaan_kembali,
                    m.nama, m.nim, m.kelas, m.kontak,
                    (SELECT COUNT(*) FROM detail_peminjaman d
                     WHERE d.peminjaman_id = p.id) AS jenis_barang,
