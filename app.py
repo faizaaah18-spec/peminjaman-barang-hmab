@@ -100,6 +100,20 @@ def rupiah(nilai):
         return "Rp 0"
 
 
+def format_opsi(opsi):
+    """Label selectbox yang aman bila pilihan lama sudah tidak ada."""
+    return lambda nilai: opsi.get(nilai, str(nilai))
+
+
+def nilai_baris(baris, kunci, bawaan=0):
+    """Ambil nilai sqlite3.Row/dict dengan fallback aman."""
+    if baris is None:
+        return bawaan
+    if hasattr(baris, "keys") and kunci in baris.keys():
+        return baris[kunci]
+    return bawaan
+
+
 def ke_dataframe(rows):
     return pd.DataFrame([dict(r) for r in rows])
 
@@ -179,13 +193,13 @@ def halaman_login():
     st.title("📦 Sistem Peminjaman Barang HMJ")
     st.caption("HMJ Administrasi Bisnis · Politeknik Negeri Semarang")
     st.info(
-        "Masuk sesuai role Anda: **Admin/Pengurus HMJ**, **Petugas Inventaris**, "
-        "**Peminjam/Mahasiswa AB**, **Ketua HMAB**, **Koordinator Inventaris**, "
-        "atau **Bendahara HMAB**. Setiap role memiliki hak akses berbeda."
+        "Aplikasi ini hanya dapat diakses oleh 3 role: **Ketua HMAB**, "
+        "**Koordinator/Kepala Inventaris**, dan **Admin/Staff Inventaris**. "
+        "Setiap role memiliki hak akses berbeda."
     )
 
     with st.form("form_login"):
-        username = st.text_input("Username", placeholder="admin / petugas / NIM")
+        username = st.text_input("Username", placeholder="admin / ketua / koordinator / petugas")
         password = st.text_input("Password", type="password")
         masuk = st.form_submit_button(
             "Masuk", type="primary", use_container_width=True
@@ -210,14 +224,11 @@ def halaman_login():
             """
             | Role | Username | Password |
             |---|---|---|
-            | Admin/Pengurus | `admin` | `admin123` |
-            | Petugas Inventaris | `petugas` | `petugas123` |
-            | Peminjam | `3.51.25.1.01` atau `peminjam` | `peminjam123` |
-            | Ketua HMAB | `ketua` | `ketua123` |
-            | Koordinator Inventaris | `koordinator` | `koordinator123` |
-            | Bendahara HMAB | `bendahara` | `bendahara123` |
+            | Ketua/Admin HMAB | `admin` | `admin123` |
+            | Koordinator/Kepala Inventaris | `koordinator` | `koordinator123` |
+            | Admin/Staff Inventaris | `petugas` | `petugas123` |
 
-            Akun Admin dapat diganti melalui Streamlit Secrets
+            Akun Ketua dapat diganti melalui Streamlit Secrets
             (`ADMIN_USERNAME` / `ADMIN_PASSWORD`).
             """
         )
@@ -551,7 +562,11 @@ def dashboard_koordinator(user):
     else:
         df = ke_dataframe(telat)[[
             "id", "nama", "nim", "batas_kembali", "hari_terlambat",
-        ]].rename(columns={
+        ]].copy()
+        df["Denda Keterlambatan"] = df["hari_terlambat"].map(
+            lambda h: rupiah(int(h) * db.DENDA_TERLAMBAT_PER_HARI)
+        )
+        df = df.rename(columns={
             "id": "ID", "nama": "Peminjam", "nim": "NIM",
             "batas_kembali": "Batas Kembali",
             "hari_terlambat": "Hari Terlambat",
@@ -680,15 +695,18 @@ def halaman_barang():
                     "jumlah_total": "Total", "jumlah_tersedia": "Tersedia",
                     "kondisi": "Kondisi", "lokasi": "Lokasi", "status": "Status",
                     "harga_beli": "Harga Beli",
-                    "harga_perbaikan": "Biaya Perbaikan",
+                    "harga_perbaikan": "Biaya Perbaikan Min",
+                    "harga_perbaikan_maks": "Biaya Perbaikan Maks",
                 }
             )
             kolom = ["Kode", "Nama Barang", "Kategori", "Total", "Tersedia",
                      "Kondisi", "Lokasi", "Status"]
             if db.normalisasi_role(user["role"]) != db.ROLE_PEMINJAM:
-                df["Harga Beli"] = df["Harga Beli"].map(rupiah)
-                df["Biaya Perbaikan"] = df["Biaya Perbaikan"].map(rupiah)
-                kolom += ["Harga Beli", "Biaya Perbaikan"]
+                for nama_kolom in ("Harga Beli", "Biaya Perbaikan Min",
+                                   "Biaya Perbaikan Maks"):
+                    df[nama_kolom] = df[nama_kolom].map(rupiah)
+                kolom += ["Harga Beli", "Biaya Perbaikan Min",
+                          "Biaya Perbaikan Maks"]
             st.dataframe(df[kolom], hide_index=True)
             unduh_csv(df[kolom], "data_barang.csv", "unduh_barang")
 
@@ -703,12 +721,19 @@ def halaman_barang():
                 jumlah = c1.number_input("Jumlah Total *", min_value=1, value=1, step=1)
                 kondisi = c2.selectbox("Kondisi *", db.KONDISI_BARANG)
                 lokasi = st.text_input("Lokasi Penyimpanan *", value="Gudang HMJ")
-                c3, c4 = st.columns(2)
+                c3, c4, c5 = st.columns(3)
                 harga_beli = c3.number_input(
                     "Harga Beli Barang Baru (Rp)", min_value=0, value=0, step=50000
                 )
                 harga_perbaikan = c4.number_input(
-                    "Biaya Perbaikan (Rp)", min_value=0, value=0, step=25000
+                    "Biaya Perbaikan Minimal (Rp)", min_value=0, value=0,
+                    step=25000,
+                    help="Dipakai untuk Rusak Ringan.",
+                )
+                perbaikan_maks = c5.number_input(
+                    "Biaya Perbaikan Maksimal (Rp)", min_value=0, value=0,
+                    step=25000,
+                    help="Dipakai untuk Rusak Berat. Kosongkan=Ringan.",
                 )
                 if st.form_submit_button("Simpan Barang", type="primary"):
                     if not kode.strip() or not nama.strip() or not kategori.strip():
@@ -720,6 +745,7 @@ def halaman_barang():
                             db.tambah_barang(
                                 kode, nama, kategori, jumlah, kondisi, lokasi,
                                 harga_beli, harga_perbaikan, pengguna=user,
+                                harga_perbaikan_maks=perbaikan_maks,
                             )
                             flash(f"Barang '{nama.strip()}' berhasil ditambahkan.")
                             st.rerun()
@@ -735,7 +761,7 @@ def halaman_barang():
                 return
             opsi = {b["id"]: f'{b["kode"]} — {b["nama"]}' for b in rows}
             pilihan = st.selectbox(
-                "Pilih barang", list(opsi), format_func=lambda i: opsi[i],
+                "Pilih barang", list(opsi), format_func=format_opsi(opsi),
                 key="ubah_barang_pilih",
             )
             barang = db.get_barang(pilihan)
@@ -755,14 +781,18 @@ def halaman_barang():
                     if barang["kondisi"] in db.KONDISI_BARANG else 0,
                 )
                 lokasi = st.text_input("Lokasi Penyimpanan *", value=barang["lokasi"])
-                c3, c4 = st.columns(2)
+                c3, c4, c5 = st.columns(3)
                 harga_beli = c3.number_input(
                     "Harga Beli Barang Baru (Rp)", min_value=0,
                     value=int(barang["harga_beli"] or 0), step=50000,
                 )
                 harga_perbaikan = c4.number_input(
-                    "Biaya Perbaikan (Rp)", min_value=0,
+                    "Biaya Perbaikan Minimal (Rp)", min_value=0,
                     value=int(barang["harga_perbaikan"] or 0), step=25000,
+                )
+                perbaikan_maks = c5.number_input(
+                    "Biaya Perbaikan Maksimal (Rp)", min_value=0,
+                    value=int(barang["harga_perbaikan_maks"] or 0), step=25000,
                 )
                 if st.form_submit_button("Simpan Perubahan", type="primary"):
                     if not kode.strip() or not nama.strip() or not kategori.strip():
@@ -772,6 +802,7 @@ def halaman_barang():
                             db.ubah_barang(
                                 pilihan, kode, nama, kategori, jumlah, kondisi,
                                 lokasi, harga_beli, harga_perbaikan, pengguna=user,
+                                harga_perbaikan_maks=perbaikan_maks,
                             )
                             flash(f"Barang '{nama.strip()}' berhasil diperbarui.")
                             st.rerun()
@@ -841,20 +872,16 @@ def halaman_peminjam():
         if not rows:
             st.info("Peminjam tidak ditemukan.")
         else:
-            df = ke_dataframe(rows)[
-                ["nama", "nim", "kelas", "kontak", "akun_username"]
-            ]
-            df["akun_username"] = df["akun_username"].fillna("–")
+            df = ke_dataframe(rows)[["nama", "nim", "kelas", "kontak"]]
             df = df.rename(columns={
                 "nama": "Nama", "nim": "NIM", "kelas": "Kelas / Prodi",
-                "kontak": "Kontak", "akun_username": "Akun Login",
+                "kontak": "Kontak",
             })
             st.dataframe(df, hide_index=True)
             unduh_csv(df, "data_peminjam.csv", "unduh_peminjam")
             st.caption(
-                "Setiap peminjam memiliki akun login sendiri dengan "
-                "**username = NIM**. Password awal dapat diubah Admin di "
-                "menu **Akun & Role** atau pada tab **Ubah / Hapus**."
+                "Data peminjam hanya dipakai sebagai identitas transaksi. "
+                "Sesuai revisi hak akses, Peminjam **tidak memiliki akun login**."
             )
 
     posisi = 1
@@ -866,29 +893,17 @@ def halaman_peminjam():
                 nim = c1.text_input("NIM *", placeholder="3.51.25.1.xx")
                 kelas = c2.text_input("Kelas / Program Studi *", placeholder="AB 1A")
                 kontak = st.text_input("Kontak *", placeholder="No. HP / WhatsApp")
-                password = st.text_input(
-                    "Password Akun Login *", value=db.PEMINJAM_PASSWORD,
-                    type="password",
-                    help="Username akun otomatis memakai NIM. "
-                         "Password minimal 6 karakter.",
-                )
-                st.caption(
-                    "Akun login Peminjam dibuat otomatis: "
-                    f"**username = NIM**, password sesuai kolom di atas."
-                )
                 if st.form_submit_button("Simpan Peminjam", type="primary"):
                     if not all(x.strip() for x in [nama, nim, kelas, kontak]):
                         st.error("Semua kolom bertanda * wajib diisi.")
                     else:
                         try:
                             db.tambah_peminjam(
-                                nama, nim, kelas, kontak,
-                                password=password, pengguna=user,
+                                nama, nim, kelas, kontak, pengguna=user,
                             )
                             flash(
-                                f"Peminjam '{nama.strip()}' berhasil ditambahkan "
-                                f"beserta akun login. Username: **{nim.strip()}** · "
-                                f"Password: **{password}**"
+                                f"Data peminjam '{nama.strip()}' berhasil "
+                                "ditambahkan (tanpa akun login)."
                             )
                             st.rerun()
                         except (ValueError, PermissionError) as e:
@@ -903,40 +918,29 @@ def halaman_peminjam():
                 return
             opsi = {p["id"]: f'{p["nama"]} — {p["nim"]}' for p in rows}
             pilihan = st.selectbox(
-                "Pilih peminjam", list(opsi), format_func=lambda i: opsi[i],
+                "Pilih peminjam", list(opsi), format_func=format_opsi(opsi),
                 key="ubah_peminjam_pilih",
             )
             data = next(p for p in rows if p["id"] == pilihan)
-            st.caption(
-                f"Akun login: **{data['akun_username'] or '–'}** · "
-                "username otomatis mengikuti NIM."
-            )
+            st.caption("Peminjam tidak memiliki akun login pada revisi ini.")
             with st.form("form_ubah_peminjam"):
                 nama = st.text_input("Nama Lengkap *", value=data["nama"])
                 c1, c2 = st.columns(2)
                 nim = c1.text_input("NIM *", value=data["nim"])
                 kelas = c2.text_input("Kelas / Program Studi *", value=data["kelas"])
                 kontak = st.text_input("Kontak *", value=data["kontak"])
-                password = st.text_input(
-                    "Password baru (opsional)", value="", type="password",
-                    help="Biarkan kosong jika tidak ingin mengganti password. "
-                         "Minimal 6 karakter.",
-                )
                 if st.form_submit_button("Simpan Perubahan", type="primary"):
                     if not all(x.strip() for x in [nama, nim, kelas, kontak]):
                         st.error("Semua kolom bertanda * wajib diisi.")
-                    elif password and len(password) < 6:
-                        st.error("Password minimal 6 karakter.")
                     else:
                         try:
                             db.ubah_peminjam(
                                 pilihan, nama, nim, kelas, kontak,
-                                pengguna=user, password=password or None,
+                                pengguna=user,
                             )
                             flash(
                                 f"Data peminjam '{nama.strip()}' berhasil "
-                                "diperbarui. Username akun: "
-                                f"**{nim.strip().lower()}**."
+                                "diperbarui."
                             )
                             st.rerun()
                         except (ValueError, PermissionError) as e:
@@ -1004,7 +1008,7 @@ def halaman_ajukan():
         }
         pilihan_peminjam = st.selectbox(
             "Peminjam *", list(opsi_peminjam),
-            format_func=lambda i: opsi_peminjam[i], key="pinjam_peminjam",
+            format_func=format_opsi(opsi_peminjam), key="pinjam_peminjam",
         )
 
     daftar_barang = [b for b in db.list_barang() if b["jumlah_tersedia"] > 0]
@@ -1031,7 +1035,7 @@ def halaman_ajukan():
     }
     dipilih = st.multiselect(
         "Pilih barang *", list(opsi_barang),
-        format_func=lambda i: opsi_barang[i], key="pinjam_barang",
+        format_func=format_opsi(opsi_barang), key="pinjam_barang",
     )
     jumlah = {}
     if dipilih:
@@ -1149,7 +1153,7 @@ def halaman_pengajuan():
                 for l in rows
             }
             pilihan = st.selectbox(
-                "Pilih pengajuan", list(opsi), format_func=lambda i: opsi[i],
+                "Pilih pengajuan", list(opsi), format_func=format_opsi(opsi),
                 key="periksa_pengajuan_pilih",
             )
             detail_transaksi_ringkas(pilihan)
@@ -1217,7 +1221,7 @@ def halaman_pengembalian():
             f'{tanggal_indo(l["batas_kembali"])}{tanda}'
         )
     pilihan = st.selectbox(
-        "Pilih transaksi", list(opsi), format_func=lambda i: opsi[i],
+        "Pilih transaksi", list(opsi), format_func=format_opsi(opsi),
         key="kembali_pilih",
     )
     loan = db.get_peminjaman(pilihan)
@@ -1239,9 +1243,14 @@ def halaman_pengembalian():
         f'Tujuan: {loan["tujuan"]} · Petugas: {loan["petugas"]}'
         + (f' · Catatan: {loan["catatan"]}' if loan["catatan"] else "")
     )
-    if loan["status"] != "Selesai" and loan["batas_kembali"] < hari_ini:
-        selisih = (date.today() - date.fromisoformat(loan["batas_kembali"])).days
-        st.warning(f"⚠️ Transaksi ini terlambat {selisih} hari.")
+    denda_telat = db.hitung_denda_terlambat(loan["batas_kembali"], hari_ini)
+    if loan["status"] != "Selesai" and denda_telat["hari_terlambat"] > 0:
+        st.warning(
+            f"⚠️ Transaksi ini terlambat **{denda_telat['hari_terlambat']} hari**. "
+            f"Denda keterlambatan: **{rupiah(denda_telat['total_denda'])}** "
+            f"({denda_telat['hari_terlambat']} hari × {rupiah(denda_telat['per_hari'])}/hari). "
+            "Denda ini dicatat otomatis saat pengembalian diproses."
+        )
 
     df = pd.DataFrame(
         [
@@ -1273,46 +1282,67 @@ def halaman_pengembalian():
             f'**{d["kode"]} — {d["nama"]}** · sisa **{d["sisa"]} unit** · '
             f'kondisi saat dipinjam: {d["kondisi_awal"] or "-"}'
         )
+        tindak = st.text_input(
+            "Tindak lanjut / catatan",
+            placeholder="Ketik: rusak ringan, rusak berat, atau hilang",
+            key=f'kembali_tindak_{d["id"]}',
+        )
+        terdeteksi = db.deteksi_kondisi_dari_teks(tindak)
         c1, c2 = st.columns([1, 2])
         qty = c1.number_input(
             "Jumlah dikembalikan", min_value=0, max_value=int(d["sisa"]),
             value=int(d["sisa"]), step=1, key=f'kembali_qty_{d["id"]}',
         )
+        indeks_kondisi = (
+            db.KONDISI_KEMBALI.index(terdeteksi)
+            if terdeteksi else 0
+        )
         kondisi = c2.selectbox(
             "Kondisi setelah digunakan", db.KONDISI_KEMBALI,
-            key=f'kembali_kondisi_{d["id"]}',
+            index=indeks_kondisi,
+            disabled=bool(terdeteksi),
+            key=f'kembali_kondisi_{d["id"]}_{terdeteksi or "manual"}',
         )
+        if terdeteksi:
+            st.caption(
+                f"✅ Kondisi terdeteksi otomatis dari catatan: **{terdeteksi}**"
+            )
         c3, c4 = st.columns(2)
-        tindak = c3.text_input(
-            "Tindak lanjut / catatan",
-            placeholder="Wajib diisi jika rusak atau hilang",
-            key=f'kembali_tindak_{d["id"]}',
-        )
-        bukti = c4.text_input(
+        bukti = c3.text_input(
             "Bukti dokumentasi (opsional)",
             placeholder="Nama file / tautan foto",
             key=f'kembali_bukti_{d["id"]}',
         )
-        estimasi = db.estimasi_kompensasi(
-            kondisi, d["harga_beli"], d["harga_perbaikan"], qty
+        rincian = db.rincian_tagihan(
+            kondisi, d["harga_beli"], d["harga_perbaikan"],
+            max(int(qty), 1), loan["batas_kembali"],
+            tanggal_kembali.isoformat(),
+            nilai_baris(d, "harga_perbaikan_maks"),
         )
-        st.caption(
-            f"💸 Kompensasi otomatis: **{rupiah(estimasi)}** · dasar: "
-            f"{db.dasar_kompensasi(kondisi)} · harga baru "
-            f"{rupiah(d['harga_beli'])} · biaya perbaikan "
-            f"{rupiah(d['harga_perbaikan'])} · {qty} unit. "
-            "Wajib disetujui Admin/Pengurus sebelum menjadi kas masuk."
+        auto = db.ringkasan_otomatis(rincian)
+        c4.metric("Total tagihan otomatis", rupiah(rincian["total"]))
+        st.text_area(
+            "Ringkasan otomatis (tersimpan di tindak lanjut)",
+            value=auto, disabled=True, height=80,
+            key=f'kembali_auto_{d["id"]}_{kondisi}_{qty}',
+        )
+        tindak_lanjut = (
+            f"{tindak.strip()} | {auto}" if tindak.strip() else auto
         )
         hasil[d["id"]] = {
-            "jumlah": qty, "kondisi": kondisi, "tindak_lanjut": tindak,
-            "bukti": bukti, "nilai_kompensasi": estimasi,
+            "jumlah": qty, "kondisi": kondisi, "tindak_lanjut": tindak_lanjut,
+            "bukti": bukti,
+            "nilai_kompensasi": int(rincian["kompensasi"]),
         }
 
     st.caption(
-        "Aturan: **Rusak Ringan** = biaya perbaikan; **Rusak Sedang** = servis "
-        "dan komponen; **Rusak Berat** = estimasi perbaikan; **Rusak Tidak "
-        "Dapat Diperbaiki / Hilang** = harga barang baru. Barang rusak/hilang "
-        "tidak dihitung sebagai stok tersedia."
+        "Ketik **rusak ringan**, **rusak berat**, atau **hilang** pada kolom "
+        "Tindak lanjut: kondisi, kompensasi, dan total tagihan akan terisi otomatis. "
+        "Aturan kompensasi: **Rusak Ringan** = biaya perbaikan aktual; "
+        "**Rusak Sedang** = biaya servis dan komponen; "
+        "**Rusak Berat** = estimasi biaya perbaikan; "
+        "**Rusak Tidak Dapat Diperbaiki / Hilang** = harga barang baru. "
+        f"Denda terlambat dihitung **{rupiah(db.DENDA_TERLAMBAT_PER_HARI)}/hari**."
     )
 
     if st.button("Proses Pengembalian", type="primary", key="proses_kembali"):
@@ -1388,7 +1418,7 @@ def halaman_kerusakan():
                 for l in loans
             }
             pilihan = st.selectbox(
-                "Pilih transaksi", list(opsi), format_func=lambda i: opsi[i],
+                "Pilih transaksi", list(opsi), format_func=format_opsi(opsi),
                 key="lapor_peminjaman",
             )
             detail = db.detail_peminjaman(pilihan)
@@ -1401,7 +1431,7 @@ def halaman_kerusakan():
             else:
                 detail_id = st.selectbox(
                     "Pilih barang", list(opsi_detail),
-                    format_func=lambda i: opsi_detail[i], key="lapor_detail",
+                    format_func=format_opsi(opsi_detail), key="lapor_detail",
                 )
                 d = next(x for x in detail if x["id"] == detail_id)
                 c1, c2 = st.columns(2)
@@ -1418,7 +1448,8 @@ def halaman_kerusakan():
                     step=1, key="lapor_qty",
                 )
                 kompensasi = db.estimasi_kompensasi(
-                    jenis, d["harga_beli"], d["harga_perbaikan"], qty
+                    jenis, d["harga_beli"], d["harga_perbaikan"], qty,
+                    nilai_baris(d, "harga_perbaikan_maks"),
                 )
                 st.metric("Kompensasi otomatis", rupiah(kompensasi))
                 st.caption(
@@ -1518,7 +1549,7 @@ def halaman_kompensasi():
                 for r in rows
             }
             pilihan = st.selectbox(
-                "Pilih laporan", list(opsi), format_func=lambda i: opsi[i],
+                "Pilih laporan", list(opsi), format_func=format_opsi(opsi),
                 key="kompensasi_pilih",
             )
             data = next(r for r in rows if r["id"] == pilihan)
@@ -1528,9 +1559,10 @@ def halaman_kompensasi():
             if barang is not None:
                 st.caption(
                     f"Dasar: {db.dasar_kompensasi(data['jenis'])} · harga baru "
-                    f"{rupiah(barang['harga_beli'])} · biaya perbaikan "
-                    f"{rupiah(barang['harga_perbaikan'])}. Nominal tidak perlu "
-                    "diisi manual."
+                    f"{rupiah(barang['harga_beli'])} · perbaikan "
+                    f"{rupiah(barang['harga_perbaikan'])}–"
+                    f"{rupiah(barang['harga_perbaikan_maks'])}. Nominal tidak "
+                    "perlu diisi manual."
                 )
             catatan = st.text_input("Catatan persetujuan", key="kompensasi_catatan")
             c1, c2 = st.columns(2)
@@ -1579,7 +1611,7 @@ def halaman_kompensasi():
                 for r in rows
             }
             pilihan = st.selectbox(
-                "Pilih kompensasi", list(opsi), format_func=lambda i: opsi[i],
+                "Pilih kompensasi", list(opsi), format_func=format_opsi(opsi),
                 key="bayar_kompensasi_pilih",
             )
             data = next(r for r in rows if r["id"] == pilihan)
@@ -1798,7 +1830,7 @@ def halaman_riwayat():
         for l in loans
     }
     pilihan = st.selectbox(
-        "Lihat detail transaksi", list(opsi), format_func=lambda i: opsi[i],
+        "Lihat detail transaksi", list(opsi), format_func=format_opsi(opsi),
         key="riwayat_pilih",
     )
     loan = db.get_peminjaman(pilihan)
@@ -1830,9 +1862,15 @@ def halaman_riwayat():
             f'Keterlambatan: {loan["catatan_keterlambatan"]} '
             f'({tanggal_indo(loan["tanggal_keterlambatan"])})'
         )
+    # Denda keterlambatan (per hari)
     if loan["status"] in ("Berjalan", "Sebagian") and loan["batas_kembali"] < date.today().isoformat():
-        selisih = (date.today() - date.fromisoformat(loan["batas_kembali"])).days
-        st.warning(f"⚠️ Terlambat {selisih} hari.")
+        denda_telat = db.hitung_denda_terlambat(loan["batas_kembali"])
+        selisih = denda_telat["hari_terlambat"]
+        st.warning(
+            f"⚠️ Terlambat {selisih} hari. Denda keterlambatan: "
+            f"**{rupiah(denda_telat['total_denda'])}** "
+            f"({rupiah(denda_telat['per_hari'])}/hari)."
+        )
         if db.bisa(user, "catat_keterlambatan"):
             catatan_telat = st.text_input(
                 "Catatan tindak lanjut keterlambatan", key="catatan_telat"
@@ -1846,6 +1884,11 @@ def halaman_riwayat():
                     st.rerun()
                 except (ValueError, PermissionError) as e:
                     st.error(str(e))
+    elif int(loan["denda_terlambat"] or 0) > 0:
+        st.caption(
+            f"Denda keterlambatan tercatat: **{rupiah(loan['denda_terlambat'])}** "
+            f"({rupiah(db.DENDA_TERLAMBAT_PER_HARI)}/hari)."
+        )
 
     df_detail = pd.DataFrame(
         [
@@ -1954,6 +1997,9 @@ def halaman_laporan():
             df["Keterangan"] = df["hari_terlambat"].map(
                 lambda h: f"Terlambat {h} hari"
             )
+            df["Denda Keterlambatan"] = df["hari_terlambat"].map(
+                lambda h: rupiah(int(h) * db.DENDA_TERLAMBAT_PER_HARI)
+            )
             df = df.rename(columns={
                 "id": "ID", "nama": "Peminjam", "nim": "NIM", "kelas": "Kelas",
                 "kontak": "Kontak", "tujuan": "Tujuan",
@@ -1964,7 +2010,7 @@ def halaman_laporan():
             df = format_tanggal(df, ["Tgl Pinjam", "Batas Kembali"])
             kolom = ["ID", "Peminjam", "NIM", "Kelas", "Kontak", "Tujuan",
                      "Tgl Pinjam", "Batas Kembali", "Sisa Barang", "Keterangan",
-                     "Petugas"]
+                     "Denda Keterlambatan", "Petugas"]
             st.dataframe(df[kolom], hide_index=True)
             unduh_csv(df[kolom], "transaksi_terlambat.csv", "unduh_terlambat")
 
@@ -2077,26 +2123,24 @@ def halaman_akses():
         rows = db.list_pengguna(pengguna=user)
         df = ke_dataframe(rows)
         df["role"] = df["role"].map(db.normalisasi_role)
+        df = df[df["role"].isin(db.ROLES_LOGIN)]
         df["Status Peminjam"] = df["nama_peminjam"].fillna("-")
         df = df.rename(columns={
-            "id": "ID", "username": "Username", "nama": "Nama",
-            "role": "Role", "nim": "NIM",
+            "id": "ID", "username": "Username", "nama": "Nama", "role": "Role",
         })
         st.dataframe(
-            df[["ID", "Username", "Nama", "Role", "NIM", "Status Peminjam"]],
+            df[["ID", "Username", "Nama", "Role", "Status Peminjam"]],
             hide_index=True,
         )
         unduh_csv(
-            df[["ID", "Username", "Nama", "Role", "NIM", "Status Peminjam"]],
+            df[["ID", "Username", "Nama", "Role", "Status Peminjam"]],
             "daftar_akun.csv", "unduh_akun",
         )
         jumlah = df["Role"].value_counts()
-        baris = st.columns(4)
+        baris = st.columns(3)
         baris[0].metric("Ketua HMAB", int(jumlah.get(db.ROLE_KETUA, 0)))
-        baris[1].metric("Koordinator", int(jumlah.get(db.ROLE_KOORDINATOR, 0)))
-        baris[2].metric("Staff Inventaris",
-                        int(jumlah.get(db.ROLE_STAFF, 0)))
-        baris[3].metric("Peminjam", int(jumlah.get(db.ROLE_PEMINJAM, 0)))
+        baris[1].metric("Kepala/Koordinator", int(jumlah.get(db.ROLE_KOORDINATOR, 0)))
+        baris[2].metric("Admin/Staff", int(jumlah.get(db.ROLE_STAFF, 0)))
 
     with tab_tambah:
         peminjam_rows = db.list_peminjam(pengguna=user)
@@ -2104,14 +2148,14 @@ def halaman_akses():
             username = st.text_input("Username *")
             nama = st.text_input("Nama Lengkap *")
             password = st.text_input("Password * (min. 6 karakter)", type="password")
-            role = st.selectbox("Role *", db.ROLES)
+            role = st.selectbox("Role *", db.ROLES_LOGIN)
             opsi_peminjam = {0: "— Tidak dihubungkan —"}
             opsi_peminjam.update({
                 p["id"]: f'{p["nama"]} — {p["nim"]}' for p in peminjam_rows
             })
             peminjam_id = st.selectbox(
-                "Hubungkan ke data peminjam (wajib untuk role Peminjam)",
-                list(opsi_peminjam), format_func=lambda i: opsi_peminjam[i],
+                "Hubungkan ke data peminjam (opsional)",
+                list(opsi_peminjam), format_func=format_opsi(opsi_peminjam),
             )
             if st.form_submit_button("Simpan Akun", type="primary"):
                 try:
@@ -2126,14 +2170,22 @@ def halaman_akses():
 
     with tab_ubah:
         rows = db.list_pengguna(pengguna=user)
+        rows = [
+            u for u in rows
+            if db.normalisasi_role(u["role"]) in db.ROLES_LOGIN
+        ]
         if not rows:
             st.info("Belum ada akun.")
             return
         opsi = {
-            u["id"]: f'{u["username"]} — {u["nama"]} ({u["role"]})' for u in rows
+            u["id"]: (
+                f'{u["username"]} — {u["nama"]} '
+                f'({db.normalisasi_role(u["role"])})'
+            )
+            for u in rows
         }
         pilihan = st.selectbox(
-            "Pilih akun", list(opsi), format_func=lambda i: opsi[i],
+            "Pilih akun", list(opsi), format_func=format_opsi(opsi),
             key="pilih_akun_ubah",
         )
         akun = next(u for u in rows if u["id"] == pilihan)
@@ -2150,14 +2202,15 @@ def halaman_akses():
         with st.form("form_ubah_akun"):
             username = st.text_input("Username *", value=akun["username"])
             nama = st.text_input("Nama Lengkap *", value=akun["nama"])
+            role_sekarang = db.normalisasi_role(akun["role"])
             role = st.selectbox(
-                "Role *", db.ROLES,
-                index=db.ROLES.index(akun["role"])
-                if akun["role"] in db.ROLES else 0,
+                "Role *", db.ROLES_LOGIN,
+                index=db.ROLES_LOGIN.index(role_sekarang)
+                if role_sekarang in db.ROLES_LOGIN else 0,
             )
             peminjam_id = st.selectbox(
                 "Hubungkan ke data peminjam", daftar_id,
-                format_func=lambda i: opsi_peminjam[i], index=index_peminjam,
+                format_func=format_opsi(opsi_peminjam), index=index_peminjam,
             )
             password = st.text_input(
                 "Password baru (kosongkan jika tidak diubah)", type="password"
@@ -2407,10 +2460,6 @@ MENU_ROLE = {
         "dashboard", "barang", "peminjam", "ajukan",
         "pengembalian", "kerusakan", "keuangan", "riwayat", "laporan",
     ],
-    db.ROLE_PEMINJAM: [
-        "dashboard", "barang", "ajukan", "status", "ajukan_pengembalian",
-        "kerusakan", "riwayat",
-    ],
 }
 
 
@@ -2431,7 +2480,7 @@ def halaman_status_peminjam():
             for l in loans
         }
         pilihan = st.selectbox(
-            "Lihat detail", list(opsi), format_func=lambda i: opsi[i],
+            "Lihat detail", list(opsi), format_func=format_opsi(opsi),
             key="status_pilih",
         )
         detail_transaksi_ringkas(pilihan)
@@ -2443,12 +2492,8 @@ user = pengguna()
 role_asli = user["role"]
 role = db.normalisasi_role(role_asli)
 kunci_menu = MENU_ROLE.get(role, ["dashboard"])
-# Peminjam memakai label Ajukan; role pengelola memakai Catat.
-LABEL_KHUSUS = {
-    (db.ROLE_PEMINJAM, "ajukan"): "📝 Ajukan Peminjaman",
-}
 label_menu = {
-    k: LABEL_KHUSUS.get((role, k), MENU[k][0]) for k in kunci_menu
+    k: MENU[k][0] for k in kunci_menu
 }
 
 with st.sidebar:

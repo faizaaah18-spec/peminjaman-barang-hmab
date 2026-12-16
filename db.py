@@ -31,6 +31,8 @@ ROLE_PETUGAS = "Petugas"  # legacy -> diperlakukan sebagai Admin/Staff Inventari
 ROLE_BENDAHARA = "Bendahara HMAB"  # legacy -> diperlakukan sebagai Koordinator
 
 ROLES = [ROLE_KETUA, ROLE_KOORDINATOR, ROLE_STAFF, ROLE_PEMINJAM]
+# Dokumen revisi: hanya 3 role yang dapat login/mengakses aplikasi.
+ROLES_LOGIN = [ROLE_KETUA, ROLE_KOORDINATOR, ROLE_STAFF]
 ROLES_ALIAS = {
     ROLE_ADMIN: ROLE_KETUA,
     ROLE_PETUGAS: ROLE_STAFF,
@@ -167,18 +169,21 @@ STATUS_KERUSAKAN = [
     "Dibayar Sebagian", "Selesai",
 ]
 
-# Harga beli barang baru dan biaya perbaikan (rupiah) untuk data awal.
+# Harga beli barang baru, batas bawah dan batas atas biaya perbaikan (rupiah).
+# Nilai Proyektor, Speaker, Mikrofon, Kabel HDMI, dan Tripod mengikuti tabel
+# simulasi pada Pemograman.docx. Barang lain memakai estimasi yang disimpan
+# sebagai data awal dan dapat diubah petugas melalui menu Barang.
 HARGA_BARANG = {
-    "BRG-001": (3500000, 500000),
-    "BRG-002": (150000, 50000),
-    "BRG-003": (1200000, 250000),
-    "BRG-004": (1800000, 300000),
-    "BRG-005": (6500000, 800000),
-    "BRG-006": (600000, 150000),
-    "BRG-007": (350000, 100000),
-    "BRG-008": (1500000, 300000),
-    "BRG-009": (200000, 50000),
-    "BRG-010": (2200000, 400000),
+    "BRG-001": (6000000, 500000, 2000000),
+    "BRG-002": (150000, 150000, 150000),
+    "BRG-003": (350000, 100000, 200000),
+    "BRG-004": (1000000, 150000, 500000),
+    "BRG-005": (6500000, 800000, 2000000),
+    "BRG-006": (300000, 50000, 150000),
+    "BRG-007": (350000, 100000, 250000),
+    "BRG-008": (1500000, 300000, 750000),
+    "BRG-009": (200000, 50000, 100000),
+    "BRG-010": (2200000, 400000, 1000000),
 }
 
 JENIS_KAS = ["Masuk", "Keluar"]
@@ -197,12 +202,10 @@ PASSWORD_DEFAULT = "admin123"
 PETUGAS_USERNAME = "petugas"
 PETUGAS_PASSWORD = "petugas123"
 PEMINJAM_PASSWORD = "peminjam123"
-# Akun demo untuk role pemegang keputusan bisnis.
+# Akun demo: satu akun untuk setiap role revisi yang dapat login.
 AKUN_KEPUTUSAN = [
-    (ROLE_KETUA, "ketua", "ketua123", "Ketua HMAB"),
     (ROLE_KOORDINATOR, "koordinator", "koordinator123",
-     "Koordinator Divisi Inventaris"),
-    (ROLE_BENDAHARA, "bendahara", "bendahara123", "Bendahara HMAB"),
+     "Koordinator/Kepala Inventaris"),
 ]
 
 # ---------------------------------------------------------------------------
@@ -319,6 +322,7 @@ def init_db(admin_username=USERNAME_DEFAULT, admin_password=PASSWORD_DEFAULT):
                 lokasi TEXT NOT NULL DEFAULT '-',
                 harga_beli INTEGER NOT NULL DEFAULT 0,
                 harga_perbaikan INTEGER NOT NULL DEFAULT 0,
+                harga_perbaikan_maks INTEGER NOT NULL DEFAULT 0,
                 status TEXT NOT NULL DEFAULT 'Tersedia'
             );
 
@@ -344,7 +348,8 @@ def init_db(admin_username=USERNAME_DEFAULT, admin_password=PASSWORD_DEFAULT):
                 tanggal_penyerahan TEXT NOT NULL DEFAULT '',
                 petugas_serah TEXT NOT NULL DEFAULT '',
                 catatan_keterlambatan TEXT NOT NULL DEFAULT '',
-                tanggal_keterlambatan TEXT NOT NULL DEFAULT ''
+                tanggal_keterlambatan TEXT NOT NULL DEFAULT '',
+                denda_terlambat INTEGER NOT NULL DEFAULT 0
             );
 
             CREATE TABLE IF NOT EXISTS detail_peminjaman (
@@ -429,6 +434,9 @@ def init_db(admin_username=USERNAME_DEFAULT, admin_password=PASSWORD_DEFAULT):
 
         tambah_kolom("barang", "harga_beli", "INTEGER NOT NULL DEFAULT 0")
         tambah_kolom("barang", "harga_perbaikan", "INTEGER NOT NULL DEFAULT 0")
+        tambah_kolom(
+            "barang", "harga_perbaikan_maks", "INTEGER NOT NULL DEFAULT 0"
+        )
         tambah_kolom("barang", "status", "TEXT NOT NULL DEFAULT 'Tersedia'")
         tambah_kolom("detail_peminjaman", "denda", "INTEGER NOT NULL DEFAULT 0")
         tambah_kolom("detail_peminjaman", "bukti", "TEXT NOT NULL DEFAULT ''")
@@ -466,6 +474,10 @@ def init_db(admin_username=USERNAME_DEFAULT, admin_password=PASSWORD_DEFAULT):
             "TEXT NOT NULL DEFAULT ''",
         )
         tambah_kolom(
+            "peminjaman", "denda_terlambat",
+            "INTEGER NOT NULL DEFAULT 0",
+        )
+        tambah_kolom(
             "peminjaman", "permintaan_kembali", "INTEGER NOT NULL DEFAULT 0"
         )
         tambah_kolom(
@@ -476,11 +488,28 @@ def init_db(admin_username=USERNAME_DEFAULT, admin_password=PASSWORD_DEFAULT):
         )
 
         # Isi harga default hanya jika belum diubah pengguna.
-        for kode, (beli, perbaikan) in HARGA_BARANG.items():
+        for kode, (beli, perbaikan, perbaikan_maks) in HARGA_BARANG.items():
             conn.execute(
-                """UPDATE barang SET harga_beli = ?, harga_perbaikan = ?
+                """UPDATE barang
+                   SET harga_beli = ?, harga_perbaikan = ?,
+                       harga_perbaikan_maks = ?
                    WHERE kode = ? AND harga_beli = 0 AND harga_perbaikan = 0""",
-                (beli, perbaikan, kode),
+                (beli, perbaikan, perbaikan_maks, kode),
+            )
+        # Data lama: batas atas belum terisi -> samakan dengan batas bawah.
+        conn.execute(
+            """UPDATE barang SET harga_perbaikan_maks = harga_perbaikan
+               WHERE COALESCE(harga_perbaikan_maks, 0) = 0"""
+        )
+        # Samakan harga barang bawaan dengan tabel simulasi Word agar
+        # kompensasi otomatis memakai angka yang diminta pengguna.
+        for kode, (beli, perbaikan, perbaikan_maks) in HARGA_BARANG.items():
+            conn.execute(
+                """UPDATE barang
+                   SET harga_beli = ?, harga_perbaikan = ?,
+                       harga_perbaikan_maks = ?
+                   WHERE kode = ?""",
+                (beli, perbaikan, perbaikan_maks, kode),
             )
 
         # Pastikan status barang konsisten untuk data lama.
@@ -557,8 +586,9 @@ def init_db(admin_username=USERNAME_DEFAULT, admin_password=PASSWORD_DEFAULT):
             conn.executemany(
                 """INSERT INTO barang
                    (kode, nama, kategori, jumlah_total, jumlah_tersedia,
-                    kondisi, lokasi, harga_beli, harga_perbaikan, status)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Tersedia')""",
+                    kondisi, lokasi, harga_beli, harga_perbaikan,
+                    harga_perbaikan_maks, status)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Tersedia')""",
                 [
                     ("BRG-001", "Proyektor Epson", "Elektronik", 2, 2, "Baik", "Lemari Sekretariat", *HARGA_BARANG["BRG-001"]),
                     ("BRG-002", "Kabel HDMI 10 meter", "Elektronik", 3, 3, "Baik", "Lemari Sekretariat", *HARGA_BARANG["BRG-002"]),
@@ -585,51 +615,20 @@ def init_db(admin_username=USERNAME_DEFAULT, admin_password=PASSWORD_DEFAULT):
                 ],
             )
 
-        # Akun peminjam: satu akun untuk setiap data peminjam.
-        for row in conn.execute("SELECT id, nama, nim FROM peminjam ORDER BY id"):
-            username = str(row["nim"]).strip().lower()
-            sudah = conn.execute(
-                "SELECT id FROM petugas WHERE username = ?", (username,)
-            ).fetchone()
-            if sudah is None:
-                conn.execute(
-                    """INSERT INTO petugas
-                       (username, nama, password, role, peminjam_id)
-                       VALUES (?, ?, ?, ?, ?)""",
-                    (
-                        username,
-                        row["nama"],
-                        hash_password(PEMINJAM_PASSWORD),
-                        ROLE_PEMINJAM,
-                        row["id"],
-                    ),
-                )
-            else:
-                conn.execute(
-                    """UPDATE petugas SET role = ?, peminjam_id = ?
-                       WHERE id = ? AND role <> ?""",
-                    (ROLE_PEMINJAM, row["id"], sudah["id"], ROLE_ADMIN),
-                )
+        # Role revisi: hanya 3 role yang dapat login. Data peminjam tetap
+        # dipakai sebagai data transaksi, bukan sebagai akun login.
+        conn.execute(
+            "DELETE FROM petugas WHERE role = ?", (ROLE_PEMINJAM,)
+        )
+        # Hilangkan duplikat akun Ketua dan alias Bendahara lama.
+        conn.execute(
+            """DELETE FROM petugas
+               WHERE username IN ('ketua', 'bendahara') AND username <> ?""",
+            (str(admin_username).strip().lower(),),
+        )
 
-        # Akun peminjam generik untuk demo.
-        if conn.execute(
-            "SELECT COUNT(*) FROM petugas WHERE username = 'peminjam'"
-        ).fetchone()[0] == 0:
-            pertama = conn.execute(
-                "SELECT id, nama FROM peminjam ORDER BY id LIMIT 1"
-            ).fetchone()
-            if pertama is not None:
-                conn.execute(
-                    """INSERT INTO petugas
-                       (username, nama, password, role, peminjam_id)
-                       VALUES ('peminjam', ?, ?, ?, ?)""",
-                    (
-                        pertama["nama"],
-                        hash_password(PEMINJAM_PASSWORD),
-                        ROLE_PEMINJAM,
-                        pertama["id"],
-                    ),
-                )
+    # Perbaiki data lama secara idempoten setelah skema siap.
+    reparasi_data_lama()
 
 
 # ---------------------------------------------------------------------------
@@ -656,6 +655,9 @@ def verifikasi_login(username, password):
             return None
 
         if hmac.compare_digest(tersimpan, dicek):
+            role = normalisasi_role(row["role"])
+            if role not in ROLES_LOGIN:
+                return None
             _tulis_audit(
                 conn, row, "login",
                 f"{row['nama']} berhasil masuk sebagai {row['role']}.",
@@ -697,8 +699,11 @@ def tambah_pengguna(username, nama, password, role, peminjam_id=None,
     if not username or not nama:
         raise ValueError("Username dan nama wajib diisi.")
     role = normalisasi_role(role)
-    if role not in ROLES:
-        raise ValueError("Role tidak valid.")
+    if role not in ROLES_LOGIN:
+        raise ValueError(
+            "Role tidak valid. Hanya Ketua HMAB, Koordinator/Kepala Inventaris, "
+            "dan Admin/Staff Inventaris yang dapat dibuat."
+        )
     if len(str(password)) < 6:
         raise ValueError("Password minimal 6 karakter.")
     if role == ROLE_PEMINJAM and not peminjam_id:
@@ -732,10 +737,11 @@ def ubah_pengguna(pengguna_id, username, nama, role, peminjam_id=None,
     if not username or not nama:
         raise ValueError("Username dan nama wajib diisi.")
     role = normalisasi_role(role)
-    if role not in ROLES:
-        raise ValueError("Role tidak valid.")
-    if role == ROLE_PEMINJAM and not peminjam_id:
-        raise ValueError("Akun peminjam harus dihubungkan ke data peminjam.")
+    if role not in ROLES_LOGIN:
+        raise ValueError(
+            "Role tidak valid. Hanya Ketua HMAB, Koordinator/Kepala Inventaris, "
+            "dan Admin/Staff Inventaris yang diperbolehkan."
+        )
     if password and len(str(password)) < 6:
         raise ValueError("Password minimal 6 karakter.")
 
@@ -759,7 +765,7 @@ def ubah_pengguna(pengguna_id, username, nama, role, peminjam_id=None,
                        peminjam_id = ? WHERE id = ?""",
                 (
                     username, nama, role,
-                    peminjam_id if role == ROLE_PEMINJAM else None,
+                    None,
                     pengguna_id,
                 ),
             )
@@ -825,20 +831,58 @@ def list_audit(cari="", limit=300, pengguna=None):
 # Aturan kompensasi
 # ---------------------------------------------------------------------------
 
+# Denda keterlambatan per hari (rupiah). Dapat disesuaikan sesuai ketentuan HMAB.
+DENDA_TERLAMBAT_PER_HARI = 5000
 
-def estimasi_kompensasi(jenis, harga_beli, harga_perbaikan, jumlah=1):
-    """Estimasi awal kompensasi berdasarkan jenis kerusakan.
 
-    Nilai ini hanya usulan awal. Nilai final wajib disetujui Admin/Pengurus.
+def hitung_denda_terlambat(batas_kembali, tanggal_acuan=None, per_hari=None):
+    """Hitung denda keterlambatan per hari.
+
+    Mengembalikan dict: hari_terlambat, per_hari, total_denda.
+    Tidak ada denda bila dikembalikan pada/before batas kembali.
+    """
+    tarif = DENDA_TERLAMBAT_PER_HARI if per_hari is None else int(per_hari)
+    if not batas_kembali:
+        return {"hari_terlambat": 0, "per_hari": tarif, "total_denda": 0}
+    try:
+        batas = date.fromisoformat(str(batas_kembali))
+        acuan = (
+            date.fromisoformat(str(tanggal_acuan))
+            if tanggal_acuan
+            else date.today()
+        )
+    except ValueError:
+        return {"hari_terlambat": 0, "per_hari": tarif, "total_denda": 0}
+    hari = (acuan - batas).days
+    if hari < 0:
+        hari = 0
+    return {"hari_terlambat": hari, "per_hari": tarif, "total_denda": hari * tarif}
+
+
+def estimasi_kompensasi(jenis, harga_beli, harga_perbaikan, jumlah=1,
+                        harga_perbaikan_maks=None):
+    """Estimasi kompensasi dari data barang dan jenis kerusakan.
+
+    Batas bawah biaya perbaikan dipakai untuk Rusak Ringan, batas atas untuk
+    Rusak Berat, dan harga barang baru untuk Hilang/Tidak Dapat Diperbaiki.
+    Nilai final tetap dapat disetujui Admin/Pengurus.
     """
     harga_beli = int(harga_beli or 0)
     harga_perbaikan = int(harga_perbaikan or 0)
+    maks = int(harga_perbaikan_maks or 0)
+    punya_maks = maks > 0
+    if maks < harga_perbaikan:
+        maks = harga_perbaikan
     if jenis == "Rusak Ringan":
         nilai = harga_perbaikan
     elif jenis == "Rusak Sedang":
-        nilai = int(harga_perbaikan * 1.5)
+        nilai = (harga_perbaikan + maks) // 2 if punya_maks else int(
+            harga_perbaikan * 1.5
+        )
     elif jenis == "Rusak Berat":
-        nilai = min(harga_beli, max(harga_perbaikan * 2, harga_perbaikan))
+        nilai = min(harga_beli, maks) if punya_maks else min(
+            harga_beli, harga_perbaikan * 2
+        )
     elif jenis in ("Rusak Tidak Dapat Diperbaiki", "Hilang"):
         nilai = harga_beli
     else:
@@ -847,17 +891,201 @@ def estimasi_kompensasi(jenis, harga_beli, harga_perbaikan, jumlah=1):
 
 
 DASAR_KOMPENSASI = {
-    "Rusak Ringan": "Biaya perbaikan",
-    "Rusak Sedang": "1,5 × biaya perbaikan (servis + komponen)",
-    "Rusak Berat": "2 × biaya perbaikan, maksimal harga barang baru",
-    "Rusak Tidak Dapat Diperbaiki": "Harga barang baru",
-    "Hilang": "Harga barang baru",
+    "Rusak Ringan": "Biaya perbaikan aktual (batas bawah estimasi)",
+    "Rusak Sedang": "Biaya servis dan komponen (titik tengah estimasi perbaikan)",
+    "Rusak Berat": "Estimasi biaya perbaikan (batas atas, maks. harga barang baru)",
+    "Rusak Tidak Dapat Diperbaiki": "Harga penggantian barang baru yang setara",
+    "Hilang": "Harga penggantian barang baru yang setara",
 }
 
 
 def dasar_kompensasi(jenis):
     """Penjelasan dasar perhitungan kompensasi untuk ditampilkan di UI."""
     return DASAR_KOMPENSASI.get(jenis, "Tidak ada kompensasi")
+
+
+def deteksi_kondisi_dari_teks(teks):
+    """Deteksi kondisi kerusakan dari catatan/tindak lanjut yang diketik.
+
+    Contoh: "rusak ringan", "rusak berat", "hilang". Jika tidak ada kata
+    kunci, dikembalikan string kosong agar pilihan manual tetap dipakai.
+    """
+    t = str(teks or "").strip().lower()
+    if not t:
+        return ""
+    # Kalimat negatif harus dicek lebih dulu agar "tidak rusak" tidak
+    # terbaca sebagai kerusakan.
+    if any(k in t for k in (
+        "tidak rusak", "tak rusak", "ga rusak", "gak rusak",
+        "tidak ada kerusakan", "tidak ada yang rusak",
+        "tidak hilang", "tidak kehilangan", "selamat", "normal",
+    )):
+        return "Baik"
+    if "hilang" in t or "kehilangan" in t:
+        return "Hilang"
+    if "tidak dapat diperbaiki" in t or "tidak bisa diperbaiki" in t:
+        return "Rusak Tidak Dapat Diperbaiki"
+    if "rusak berat" in t or ("rusak" in t and "berat" in t):
+        return "Rusak Berat"
+    if "rusak sedang" in t:
+        return "Rusak Sedang"
+    if "rusak ringan" in t:
+        return "Rusak Ringan"
+    if "rusak" in t or "patah" in t or "pecah" in t:
+        return "Rusak Ringan"
+    return ""
+
+
+def rincian_tagihan(kondisi, harga_beli, harga_perbaikan, jumlah=1,
+                    batas_kembali=None, tanggal_acuan=None,
+                    harga_perbaikan_maks=None):
+    """Rincian kompensasi + denda keterlambatan untuk ditampilkan/disimpan."""
+    kondisi = deteksi_kondisi_dari_teks(kondisi) or kondisi
+    if kondisi not in KONDISI_KEMBALI:
+        kondisi = "Baik"
+    kompensasi = (
+        estimasi_kompensasi(
+            kondisi, harga_beli, harga_perbaikan, jumlah,
+            harga_perbaikan_maks,
+        )
+        if kondisi != "Baik" else 0
+    )
+    telat = hitung_denda_terlambat(batas_kembali, tanggal_acuan)
+    denda = int(telat["total_denda"])
+    return {
+        "kondisi": kondisi,
+        "kompensasi": kompensasi,
+        "denda_terlambat": denda,
+        "total": kompensasi + denda,
+        "dasar": dasar_kompensasi(kondisi),
+        "hari_terlambat": int(telat["hari_terlambat"]),
+        "tarif_per_hari": int(telat["per_hari"]),
+    }
+
+
+def ringkasan_otomatis(rincian):
+    """Teks otomatis yang disimpan pada kolom tindak lanjut."""
+    return (
+        f"Kondisi {rincian['kondisi']}. "
+        f"Kompensasi otomatis Rp {rincian['kompensasi']:,} "
+        f"({rincian['dasar']}). "
+        f"Denda keterlambatan Rp {rincian['denda_terlambat']:,} "
+        f"({rincian['hari_terlambat']} hari × "
+        f"Rp {rincian['tarif_per_hari']:,}/hari). "
+        f"Total tagihan Rp {rincian['total']:,}."
+    ).replace(",", ".")
+
+
+def reparasi_data_lama():
+    """Isi otomatis kompensasi/denda pada data lama yang masih kosong.
+
+    Aman dijalankan berulang: hanya memperbaiki baris yang belum memiliki
+    nilai dan/atau masih bertanda Baik walaupun catatannya menyebut rusak.
+    """
+    dengan = koneksi()
+    try:
+        conn = dengan.__enter__()
+        # 1. Laporan kerusakan lama yang nilainya masih Rp 0.
+        laporan = conn.execute(
+            """
+            SELECT k.id, k.jenis, k.detail_id, k.barang_id,
+                   b.harga_beli, b.harga_perbaikan, b.harga_perbaikan_maks,
+                   COALESCE(d.jumlah, 1) AS jumlah
+            FROM kerusakan k
+            JOIN barang b ON b.id = k.barang_id
+            LEFT JOIN detail_peminjaman d ON d.id = k.detail_id
+            WHERE COALESCE(k.nilai_kompensasi, 0) = 0
+              AND COALESCE(k.estimasi_biaya, 0) = 0
+            """
+        ).fetchall()
+        for r in laporan:
+            nilai = estimasi_kompensasi(
+                r["jenis"], r["harga_beli"], r["harga_perbaikan"],
+                max(int(r["jumlah"] or 1), 1), r["harga_perbaikan_maks"],
+            )
+            conn.execute(
+                """UPDATE kerusakan
+                   SET estimasi_biaya = ?, nilai_kompensasi = ?
+                   WHERE id = ?""",
+                (nilai, nilai, r["id"]),
+            )
+
+        # 2. Detail pengembalian yang catatannya menyebut rusak/hilang tetapi
+        #    kondisinya masih tersimpan Baik.
+        detail = conn.execute(
+            """
+            SELECT d.id, d.peminjaman_id, d.barang_id, d.jumlah,
+                   d.jumlah_kembali, d.tindak_lanjut, d.tanggal_kembali,
+                   p.peminjam_id, p.batas_kembali,
+                   b.harga_beli, b.harga_perbaikan, b.harga_perbaikan_maks
+            FROM detail_peminjaman d
+            JOIN peminjaman p ON p.id = d.peminjaman_id
+            JOIN barang b ON b.id = d.barang_id
+            WHERE COALESCE(d.jumlah_kembali, 0) > 0
+              AND COALESCE(d.kondisi_kembali, 'Baik') = 'Baik'
+            """
+        ).fetchall()
+        for r in detail:
+            kondisi = deteksi_kondisi_dari_teks(r["tindak_lanjut"])
+            if not kondisi or kondisi == "Baik":
+                continue
+            jumlah = max(int(r["jumlah_kembali"] or 1), 1)
+            rincian = rincian_tagihan(
+                kondisi, r["harga_beli"], r["harga_perbaikan"], jumlah,
+                r["batas_kembali"], r["tanggal_kembali"],
+                r["harga_perbaikan_maks"],
+            )
+            auto = ringkasan_otomatis(rincian)
+            catatan = str(r["tindak_lanjut"] or "").strip()
+            tindak = f"{catatan} | {auto}" if catatan else auto
+            conn.execute(
+                """UPDATE detail_peminjaman
+                   SET kondisi_kembali = ?, denda = ?, tindak_lanjut = ?,
+                       status_penyelesaian = 'Menunggu Kompensasi'
+                   WHERE id = ?""",
+                (kondisi, rincian["kompensasi"], tindak, r["id"]),
+            )
+            if kondisi == "Hilang":
+                conn.execute(
+                    """UPDATE barang
+                       SET jumlah_total = MAX(jumlah_total - ?, 0),
+                           jumlah_tersedia = MAX(jumlah_tersedia - ?, 0),
+                           kondisi = 'Hilang', status = 'Hilang'
+                       WHERE id = ?""",
+                    (jumlah, jumlah, r["barang_id"]),
+                )
+            else:
+                conn.execute(
+                    """UPDATE barang
+                       SET jumlah_tersedia = MAX(jumlah_tersedia - ?, 0),
+                           kondisi = ?, status = 'Rusak'
+                       WHERE id = ?""",
+                    (jumlah, kondisi, r["barang_id"]),
+                )
+            sudah = conn.execute(
+                "SELECT id FROM kerusakan WHERE detail_id = ?", (r["id"],)
+            ).fetchone()
+            if sudah is None:
+                conn.execute(
+                    """INSERT INTO kerusakan
+                       (peminjaman_id, detail_id, peminjam_id, barang_id,
+                        jenis, bukti, estimasi_biaya, nilai_kompensasi,
+                        status, keterangan, tanggal)
+                       VALUES (?, ?, ?, ?, ?, '', ?, ?,
+                               'Menunggu Persetujuan', ?, ?)""",
+                    (
+                        r["peminjaman_id"], r["id"], r["peminjam_id"],
+                        r["barang_id"], kondisi, rincian["kompensasi"],
+                        rincian["kompensasi"], tindak,
+                        r["tanggal_kembali"] or date.today().isoformat(),
+                    ),
+                )
+            conn.execute(
+                "UPDATE peminjaman SET denda_terlambat = ? WHERE id = ?",
+                (rincian["denda_terlambat"], r["peminjaman_id"]),
+            )
+    finally:
+        dengan.__exit__(None, None, None)
 
 
 def hitung_denda(kondisi, harga_beli, harga_perbaikan, jumlah=1):
@@ -899,21 +1127,24 @@ def _status_dari_kondisi(kondisi):
 
 
 def tambah_barang(kode, nama, kategori, jumlah_total, kondisi, lokasi,
-                  harga_beli=0, harga_perbaikan=0, pengguna=None):
+                  harga_beli=0, harga_perbaikan=0, pengguna=None,
+                  harga_perbaikan_maks=0):
     pastikan(pengguna, "tambah_barang")
     with koneksi() as conn:
         try:
             conn.execute(
                 """INSERT INTO barang
                    (kode, nama, kategori, jumlah_total, jumlah_tersedia,
-                    kondisi, lokasi, harga_beli, harga_perbaikan, status)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    kondisi, lokasi, harga_beli, harga_perbaikan,
+                    harga_perbaikan_maks, status)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     str(kode).strip(), str(nama).strip(), str(kategori).strip(),
                     int(jumlah_total),
                     int(jumlah_total) if kondisi == "Baik" else 0,
                     kondisi, str(lokasi).strip(), int(harga_beli),
-                    int(harga_perbaikan), _status_dari_kondisi(kondisi),
+                    int(harga_perbaikan), int(harga_perbaikan_maks or 0),
+                    _status_dari_kondisi(kondisi),
                 ),
             )
         except sqlite3.IntegrityError:
@@ -926,7 +1157,8 @@ def tambah_barang(kode, nama, kategori, jumlah_total, kondisi, lokasi,
 
 
 def ubah_barang(barang_id, kode, nama, kategori, jumlah_total, kondisi, lokasi,
-                harga_beli=0, harga_perbaikan=0, pengguna=None):
+                harga_beli=0, harga_perbaikan=0, pengguna=None,
+                harga_perbaikan_maks=0):
     pastikan(pengguna, "ubah_barang")
     with koneksi() as conn:
         lama = conn.execute(
@@ -961,11 +1193,12 @@ def ubah_barang(barang_id, kode, nama, kategori, jumlah_total, kondisi, lokasi,
                 """UPDATE barang SET kode = ?, nama = ?, kategori = ?,
                        jumlah_total = ?, jumlah_tersedia = ?, kondisi = ?,
                        lokasi = ?, harga_beli = ?, harga_perbaikan = ?,
-                       status = ? WHERE id = ?""",
+                       harga_perbaikan_maks = ?, status = ? WHERE id = ?""",
                 (
                     str(kode).strip(), str(nama).strip(), str(kategori).strip(),
                     total_baru, tersedia_baru, kondisi, str(lokasi).strip(),
                     int(harga_beli), int(harga_perbaikan),
+                    int(harga_perbaikan_maks or 0),
                     _status_dari_kondisi(kondisi), barang_id,
                 ),
             )
@@ -1096,31 +1329,17 @@ def _akun_utama_peminjam(conn, peminjam_id, nim_lama=None):
 
 def _siapkan_akun_peminjam(conn, peminjam_id, nama, nim, password=None,
                            nim_lama=None):
-    """Buat atau sinkronkan akun login peminjam dengan username = NIM."""
+    """Sinkronkan data peminjam; revisi role tidak membuat akun login.
+
+    Parameter ``password`` tetap diterima agar pemanggilan lama tidak error,
+    tetapi diabaikan: Peminjam bukan role yang boleh login.
+    """
     username = str(nim).strip().lower()
-    peminjam_id = peminjaman_id_aman(peminjam_id)
-    akun = _akun_utama_peminjam(conn, peminjam_id, nim_lama)
-    if akun is None:
-        conn.execute(
-            """INSERT INTO petugas
-               (username, nama, password, role, peminjam_id)
-               VALUES (?, ?, ?, ?, ?)""",
-            (
-                username, str(nama).strip(),
-                hash_password(str(password or PEMINJAM_PASSWORD)),
-                ROLE_PEMINJAM, peminjam_id,
-            ),
-        )
-        return username, True
+    # Bersihkan akun Peminjam lama bila masih tersisa dari database versi lama.
     conn.execute(
-        "UPDATE petugas SET username = ?, nama = ? WHERE id = ?",
-        (username, str(nama).strip(), akun["id"]),
+        "DELETE FROM petugas WHERE peminjam_id = ? AND role = ?",
+        (peminjaman_id_aman(peminjam_id), ROLE_PEMINJAM),
     )
-    if password:
-        conn.execute(
-            "UPDATE petugas SET password = ? WHERE id = ?",
-            (hash_password(str(password)), akun["id"]),
-        )
     return username, False
 
 
@@ -1147,7 +1366,7 @@ def tambah_peminjam(nama, nim, kelas, kontak, password=None, pengguna=None):
         )
         _tulis_audit(
             conn, pengguna, "kelola_peminjam",
-            f"Menambah peminjam {nama} ({nim}) beserta akun login {username}.",
+            f"Menambah data peminjam {nama} ({nim}) tanpa akun login.",
             {"peminjam_id": peminjam_id, "nama": nama, "nim": nim,
              "akun_username": username},
         )
@@ -1179,14 +1398,6 @@ def ubah_peminjam(peminjam_id, nama, nim, kelas, kontak, pengguna=None,
             akun_username, _ = _siapkan_akun_peminjam(
                 conn, peminjaman_id_aman(peminjam_id), nama, nim,
                 password=password, nim_lama=lama["nim"],
-            )
-            # Akun alias lain (misalnya akun demo "peminjam") ikut memakai nama
-            # terbaru, tetapi username-nya tidak diubah agar tidak bentrok.
-            conn.execute(
-                """UPDATE petugas SET nama = ?
-                   WHERE peminjam_id = ? AND role = ? AND username <> ?""",
-                (str(nama).strip(), peminjaman_id_aman(peminjam_id),
-                 ROLE_PEMINJAM, akun_username),
             )
         except sqlite3.IntegrityError:
             raise ValueError(
@@ -1522,7 +1733,8 @@ def proses_pengembalian(peminjaman_id, tanggal_kembali, items, pengguna=None):
                 continue
 
             detail = conn.execute(
-                """SELECT d.*, b.nama, b.harga_beli, b.harga_perbaikan
+                """SELECT d.*, b.nama, b.harga_beli, b.harga_perbaikan,
+                          b.harga_perbaikan_maks
                    FROM detail_peminjaman d
                    JOIN barang b ON b.id = d.barang_id
                    WHERE d.id = ? AND d.peminjaman_id = ?""",
@@ -1539,18 +1751,20 @@ def proses_pengembalian(peminjaman_id, tanggal_kembali, items, pengguna=None):
                 )
 
             ada_item = True
-            kondisi = item["kondisi"]
+            catatan = str(item.get("tindak_lanjut", "")).strip()
+            terdeteksi = deteksi_kondisi_dari_teks(catatan)
+            kondisi = terdeteksi or item["kondisi"]
             if kondisi not in KONDISI_KEMBALI:
                 raise ValueError("Kondisi barang tidak valid.")
-            tindak_lanjut = str(item.get("tindak_lanjut", "")).strip()
             bukti = str(item.get("bukti", "")).strip()
-            kompensasi = int(
-                item.get("nilai_kompensasi")
-                or estimasi_kompensasi(
-                    kondisi, detail["harga_beli"], detail["harga_perbaikan"],
-                    jumlah,
-                )
+            rincian = rincian_tagihan(
+                kondisi, detail["harga_beli"], detail["harga_perbaikan"],
+                jumlah, peminjaman["batas_kembali"], tanggal_kembali,
+                detail["harga_perbaikan_maks"],
             )
+            kompensasi = int(rincian["kompensasi"])
+            auto = ringkasan_otomatis(rincian)
+            tindak_lanjut = f"{catatan} | {auto}" if catatan else auto
 
             if kondisi == "Hilang":
                 conn.execute(
@@ -1628,16 +1842,21 @@ def proses_pengembalian(peminjaman_id, tanggal_kembali, items, pengguna=None):
         else:
             status = "Berjalan"
 
+        # Denda keterlambatan dihitung per hari dari batas kembali.
+        denda_telat = hitung_denda_terlambat(
+            peminjaman["batas_kembali"], tanggal_kembali
+        )["total_denda"]
+
         conn.execute(
-            "UPDATE peminjaman SET status = ? WHERE id = ?",
-            (status, peminjaman_id),
+            "UPDATE peminjaman SET status = ?, denda_terlambat = ? WHERE id = ?",
+            (status, denda_telat, peminjaman_id),
         )
         _tulis_audit(
             conn, pengguna, "catat_pengembalian",
             f"Mencatat pengembalian peminjaman #{peminjaman_id} "
-            f"(status {status}).",
+            f"(status {status}, denda keterlambatan Rp {denda_telat:,}).".replace(",", "."),
             {"peminjaman_id": peminjaman_id, "status": status,
-             "items": items},
+             "denda_terlambat": denda_telat, "items": items},
         )
         return status
 
@@ -1656,6 +1875,7 @@ def list_peminjaman(status=None, cari="", pengguna=None, peminjam_id=None):
                    p.status_pengajuan, p.status_penyerahan,
                    p.tanggal_penyerahan, p.petugas_serah,
                    p.catatan_keterlambatan, p.tanggal_keterlambatan,
+                   p.denda_terlambat,
                    p.permintaan_kembali, p.tanggal_permintaan_kembali,
                    p.catatan_permintaan_kembali,
                    m.nama, m.nim, m.kelas, m.kontak,
@@ -1750,7 +1970,8 @@ def detail_peminjaman(peminjaman_id):
     with koneksi() as conn:
         return conn.execute(
             """SELECT d.*, b.kode, b.nama, b.kategori,
-                      b.harga_beli, b.harga_perbaikan, b.status AS status_barang,
+                      b.harga_beli, b.harga_perbaikan, b.harga_perbaikan_maks,
+                      b.status AS status_barang,
                       (d.jumlah - d.jumlah_kembali) AS sisa
                FROM detail_peminjaman d
                JOIN barang b ON b.id = d.barang_id
@@ -1786,7 +2007,8 @@ def lapor_kerusakan(peminjaman_id, detail_id, jenis, keterangan="", bukti="",
                     "Peminjam hanya dapat melaporkan transaksi miliknya."
                 )
         detail = conn.execute(
-            """SELECT d.*, b.nama, b.harga_beli, b.harga_perbaikan
+            """SELECT d.*, b.nama, b.harga_beli, b.harga_perbaikan,
+                      b.harga_perbaikan_maks
                FROM detail_peminjaman d
                JOIN barang b ON b.id = d.barang_id
                WHERE d.id = ? AND d.peminjaman_id = ?""",
@@ -1801,6 +2023,7 @@ def lapor_kerusakan(peminjaman_id, detail_id, jenis, keterangan="", bukti="",
             else estimasi_kompensasi(
                 jenis, detail["harga_beli"], detail["harga_perbaikan"],
                 max(int(detail["jumlah"]) - int(detail["jumlah_kembali"]), 1),
+                detail["harga_perbaikan_maks"],
             )
         )
         cursor = conn.execute(
