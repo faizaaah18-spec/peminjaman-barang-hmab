@@ -1193,55 +1193,6 @@ def halaman_pengajuan():
 
 
 # ---------------------------------------------------------------------------
-# Penyerahan barang
-# ---------------------------------------------------------------------------
-
-
-def halaman_penyerahan():
-    if not boleh("catat_penyerahan"):
-        return
-    user = pengguna()
-    st.header("📦 Penyerahan Barang")
-    st.caption(
-        "Menu ini dipakai untuk data lama yang masih menunggu penyerahan. "
-        "Pada alur revisi, transaksi langsung aktif dan stok dipotong saat "
-        "pencatatan; tombol di bawah hanya mengonfirmasi tanpa memotong stok "
-        "dua kali."
-    )
-    rows = db.list_siap_serah(pengguna=user)
-    if not rows:
-        st.info("Tidak ada pengajuan disetujui yang menunggu penyerahan.")
-        return
-
-    opsi = {
-        l["id"]: f'#{l["id"]} — {l["nama"]} ({l["nim"]}) · '
-                 f'{tanggal_indo(l["tanggal_pinjam"])}'
-        for l in rows
-    }
-    pilihan = st.selectbox(
-        "Pilih transaksi", list(opsi), format_func=lambda i: opsi[i],
-        key="serah_pilih",
-    )
-    detail_transaksi_ringkas(pilihan)
-
-    tanggal = st.date_input("Tanggal Penyerahan", value=date.today(),
-                            key="tanggal_serah")
-    st.caption(
-        "Pastikan barang sudah diperiksa dan sesuai dengan pengajuan sebelum "
-        "diserahkan."
-    )
-    if st.button("Serahkan Barang", type="primary", key="tombol_serah"):
-        try:
-            db.catat_penyerahan(
-                pilihan, pengguna=user, tanggal=tanggal.isoformat()
-            )
-            flash(f"Barang untuk transaksi #{pilihan} berhasil diserahkan.")
-            st.rerun()
-        except (ValueError, PermissionError) as e:
-            st.error(str(e))
-
-
-# ---------------------------------------------------------------------------
 # Pengembalian
 # ---------------------------------------------------------------------------
 
@@ -1870,7 +1821,7 @@ def halaman_riwayat():
         st.caption(f'Catatan: {loan["catatan"]}')
     if loan["status_penyerahan"]:
         st.caption(
-            f'Penyerahan: {loan["status_penyerahan"]} pada '
+            f'Serah terima: {loan["status_penyerahan"]} pada '
             f'{tanggal_indo(loan["tanggal_penyerahan"])} oleh '
             f'{loan["petugas_serah"] or "-"}'
         )
@@ -2429,7 +2380,6 @@ MENU = {
     "peminjam": ("👥 Data Peminjam", halaman_peminjam),
     "ajukan": ("📝 Catat Peminjaman", halaman_ajukan),
     "pengajuan": ("📥 Pengajuan", halaman_pengajuan),
-    "penyerahan": ("📦 Penyerahan", halaman_penyerahan),
     "pengembalian": ("📤 Pengembalian", halaman_pengembalian),
     "kerusakan": ("🛠️ Kerusakan & Hilang", halaman_kerusakan),
     "kompensasi": ("💸 Kompensasi", halaman_kompensasi),
@@ -2445,16 +2395,16 @@ MENU = {
 # Menu sesuai revisi: tanpa tahap persetujuan. Pencatatan langsung.
 MENU_ROLE = {
     db.ROLE_KETUA: [
-        "dashboard", "barang", "peminjam", "ajukan", "penyerahan",
+        "dashboard", "barang", "peminjam", "ajukan",
         "pengembalian", "kerusakan", "kompensasi", "keuangan",
         "riwayat", "laporan", "akses", "audit",
     ],
     db.ROLE_KOORDINATOR: [
-        "dashboard", "barang", "peminjam", "ajukan", "penyerahan",
+        "dashboard", "barang", "peminjam", "ajukan",
         "pengembalian", "kerusakan", "keuangan", "riwayat", "laporan", "audit",
     ],
     db.ROLE_STAFF: [
-        "dashboard", "barang", "peminjam", "ajukan", "penyerahan",
+        "dashboard", "barang", "peminjam", "ajukan",
         "pengembalian", "kerusakan", "keuangan", "riwayat", "laporan",
     ],
     db.ROLE_PEMINJAM: [
@@ -2514,7 +2464,7 @@ with st.sidebar:
         )
     else:
         st.caption(
-            "Alur: **Catat** → **Serah Terima** → **Pengembalian** "
+            "Alur: **Catat & Serah Terima** → **Pengembalian** "
             "(tanpa persetujuan)"
         )
     pilihan_menu = next(

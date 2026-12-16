@@ -139,7 +139,8 @@ terisi setelah data tersedia.
 - **Akun peminjam otomatis**: username = NIM, password bawaan `peminjam123`,
   username ikut berubah saat NIM diperbarui.
 - **Pencatatan peminjaman langsung** dengan validasi stok sebelum transaksi
-  disimpan. Stok dipotong saat transaksi dicatat/serah terima.
+  disimpan. Stok dipotong saat transaksi dicatat; serah terima langsung
+  tercatat tanpa menu terpisah.
 - **Ajukan Pengembalian** oleh Peminjam (menu khusus atau tombol di dashboard),
   ditandai **📤 diminta kembali** pada halaman Pengembalian Staff.
 - **Kompensasi otomatis** dari harga barang baru dan biaya perbaikan. Ketua
@@ -206,9 +207,13 @@ Aplikasi terbuka di `http://localhost:8501`.
 - menambah akun contoh bila belum ada;
 - memetakan role lama ke role revisi lewat `db.normalisasi_role()`.
 
-Transaksi lama berstatus `Menunggu`/`Disetujui` masih bisa diproses lewat menu
-Pengajuan/Penyerahan. Menu Penyerahan sekarang bersifat idempoten: tidak
-memotong stok dua kali untuk transaksi revisi yang sudah langsung diserahkan.
+Transaksi lama berstatus `Menunggu`/`Disetujui` tetap tersimpan dan bisa
+dilihat lewat menu **🗂️ Riwayat Transaksi** (serta **📥 Pengajuan** bila
+ditampilkan untuk penugasan tertentu); datanya tidak dihapus. Menu
+**📦 Penyerahan** sudah dihilangkan dari antarmuka karena serah terima
+langsung tercatat saat transaksi dibuat. Fungsi backend
+`db.catat_penyerahan()` tetap dipertahankan dan bersifat idempoten — tidak
+memotong stok dua kali — untuk kompatibilitas data dan skrip lama.
 
 ## Deploy ke Streamlit Community Cloud
 
