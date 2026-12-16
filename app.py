@@ -233,6 +233,37 @@ if pengguna() is None:
 # ---------------------------------------------------------------------------
 
 
+def dashboard_staff(user):
+    st.header("🏠 Dashboard Admin/Staff Inventaris")
+    st.caption(
+        f"Selamat datang, {user['nama']}. Ringkasan tugas dan transaksi yang perlu ditangani."
+    )
+    _, mulai, selesai = pilih_periode("periode_staff")
+    stat = db.statistik()
+    sedia = db.kpi_ketersediaan_barang()
+    telat = db.list_peminjaman(["Terlambat"], pengguna=user)
+    aktif = db.list_peminjaman(["Berjalan", "Sebagian"], pengguna=user)
+    periksa = db.kpi_status_pemeriksaan()
+
+    st.subheader("Indikator Kerja Utama")
+    k1, k2, k3, k4 = st.columns(4)
+    k1.metric("Peminjaman Dalam Proses", stat["transaksi_berjalan"])
+    k1.caption("Transaksi aktif yang belum selesai.")
+    k2.metric("Terlambat", len(telat))
+    k2.caption("Perlu ditindaklanjuti." if telat else "Tidak ada keterlambatan.")
+    k3.metric("Barang Tersedia", f"{sedia['tersedia']} unit")
+    k3.caption(f"Total {sedia['total_unit']} unit inventaris.")
+    k4.metric("Belum Diperiksa", periksa["belum"])
+    k4.caption(f"Sudah diperiksa {periksa['sudah']} rincian.")
+
+    st.divider()
+    st.subheader("Transaksi Aktif / Terlambat")
+    tabel_transaksi(aktif[:10])
+    if telat:
+        st.warning(f"Ada {len(telat)} transaksi terlambat. Cek menu Pengembalian/Kerusakan.")
+    st.caption("Catatan: ringkasan keuangan menyeluruh (omzet/laba organisasi) hanya untuk Ketua/Koordinator sesuai kewenangan.")
+
+
 def dashboard_peminjam(user):
     st.header("🏠 Dashboard Saya")
     st.caption(
@@ -320,36 +351,93 @@ def pilih_periode(kunci, label="Periode KPI"):
     return periode, mulai, selesai
 
 
+def _tabel_kas_ringkas(rows):
+    if not rows:
+        st.caption("Belum ada transaksi pada periode ini.")
+        return
+    df = ke_dataframe(rows)
+    df["Jumlah"] = df["jumlah"].map(rupiah)
+    df = df.rename(columns={
+        "tanggal": "Tanggal", "kategori": "Kategori",
+        "keterangan": "Keterangan",
+    })
+    st.dataframe(
+        df[["Tanggal", "Kategori", "Jumlah", "Keterangan"]],
+        hide_index=True,
+    )
+
+
+def _tabel_kerugian_ringkas(rows):
+    if not rows:
+        st.caption("Belum ada kasus kerusakan/kehilangan pada periode ini.")
+        return
+    df = ke_dataframe(rows)
+    df["Nilai"] = df["nilai"].map(rupiah)
+    df = df.rename(columns={
+        "id": "ID", "nama_barang": "Barang", "jenis": "Jenis",
+        "status": "Status",
+    })
+    st.dataframe(df[["ID", "Barang", "Jenis", "Status", "Nilai"]],
+                 hide_index=True)
+
+
 def dashboard_ketua(user):
     st.header("🏠 Dashboard Ketua HMAB")
     st.caption(
-        f"Selamat datang, {user['nama']}. Ringkasan strategis pemanfaatan "
-        "inventaris dan layanan peminjaman."
+        f"Selamat datang, {user['nama']}. Ringkasan menyeluruh untuk "
+        "evaluasi dan keputusan organisasi."
     )
     _, mulai, selesai = pilih_periode("periode_ketua")
+    utama = db.kpi_utama(mulai, selesai)
 
+    st.subheader("Empat KPI Utama")
+    k1, k2, k3, k4 = st.columns(4)
+    k1.metric("Peminjaman Dalam Proses", utama["peminjaman_proses"])
+    k1.caption("Transaksi aktif yang belum selesai dikembalikan.")
+    k2.metric("Total Omzet Bulan Ini", rupiah(utama["omzet"]))
+    k2.caption("Pendapatan layanan/peminjaman (kompensasi terpisah).")
+    k3.metric("Laba Bersih Bulan Ini", rupiah(utama["laba"]))
+    k3.caption(f"Omzet dikurangi beban {rupiah(utama['beban'])}.")
+    k4.metric("Kerugian Barang Rusak & Hilang", rupiah(utama["kerugian"]))
+    k4.caption(
+        f"Rusak {rupiah(utama['kerugian_rusak'])} · "
+        f"Hilang {rupiah(utama['kerugian_hilang'])}"
+    )
+
+    with st.expander("🔎 Rincian Peminjaman Dalam Proses"):
+        tabel_transaksi(db.list_peminjaman_aktif(pengguna=user))
+    with st.expander("🔎 Rincian Omzet"):
+        _tabel_kas_ringkas(utama["rincian_omzet"])
+    with st.expander("🔎 Rincian Beban Operasional"):
+        _tabel_kas_ringkas(utama["rincian_beban"])
+    with st.expander("🔎 Rincian Kerugian Barang"):
+        _tabel_kerugian_ringkas(utama["rincian_kerugian"])
+    st.caption(
+        f"Kompensasi diterima pada periode ini: "
+        f"**{rupiah(utama['kompensasi'])}** (tidak digabung ke omzet)."
+    )
+
+    st.divider()
+    st.subheader("Indikator Tambahan")
     pakai = db.kpi_pemanfaatan_inventaris(mulai, selesai)
     status = db.kpi_status_peminjaman(mulai, selesai)
     rusak = db.kpi_kerusakan_kehilangan(mulai, selesai)
     kondisi = db.kpi_kondisi_inventaris()
 
-    st.subheader("Indikator Kinerja Utama")
     k1, k2, k3, k4 = st.columns(4)
     k1.metric("Tingkat Pemanfaatan Inventaris", f"{pakai['persen']:.1f}%")
     k1.caption(
         f"{pakai['unit_dipinjam']} dari {pakai['total_unit']} unit · "
         f"{pakai['transaksi']} transaksi"
     )
-    k2.metric("Total Pengajuan Peminjaman", status["total"])
+    k2.metric("Total Peminjaman Dicatat", status["total"])
     k2.caption(
-        f"Menunggu {status['menunggu']} · Disetujui {status['disetujui']} · "
-        f"Dipinjam {status['dipinjam']} · Selesai {status['selesai']} · "
+        f"Aktif {status['dipinjam']} · Selesai {status['selesai']} · "
         f"Ditolak {status['ditolak']}"
     )
-    k3.metric("Tingkat Kerusakan & Kehilangan", f"{rusak['persen']:.1f}%")
+    k3.metric("Kasus Kerusakan & Kehilangan", rusak["total"])
     k3.caption(
-        f"{rusak['total']} kasus · Rusak {rusak['rusak']} · "
-        f"Hilang {rusak['hilang']}"
+        f"Rusak {rusak['rusak']} · Hilang {rusak['hilang']}"
     )
     k4.metric("Kondisi Inventaris Baik", f"{kondisi['baik']} unit")
     k4.caption(
@@ -357,15 +445,14 @@ def dashboard_ketua(user):
         f"Total {kondisi['total_unit']} unit"
     )
 
-    st.divider()
     st.subheader("Rincian Status Peminjaman")
     df_status = pd.DataFrame([
-        {"Status": "Menunggu Persetujuan", "Jumlah": status["menunggu"]},
-        {"Status": "Disetujui", "Jumlah": status["disetujui"]},
+        {"Status": "Menunggu (data lama)", "Jumlah": status["menunggu"]},
+        {"Status": "Disetujui (data lama)", "Jumlah": status["disetujui"]},
         {"Status": "Sedang Dipinjam", "Jumlah": status["dipinjam"]},
         {"Status": "Selesai", "Jumlah": status["selesai"]},
         {"Status": "Ditolak", "Jumlah": status["ditolak"]},
-        {"Status": "Total Pengajuan", "Jumlah": status["total"]},
+        {"Status": "Total Peminjaman", "Jumlah": status["total"]},
     ])
     st.dataframe(df_status, hide_index=True)
 
@@ -381,20 +468,48 @@ def dashboard_ketua(user):
         st.dataframe(df, hide_index=True)
 
 
+
 def dashboard_koordinator(user):
     st.header("🏠 Dashboard Koordinator Inventaris")
     st.caption(
-        f"Selamat datang, {user['nama']}. Ringkasan operasional stok, "
-        "peminjaman, dan pemeriksaan barang."
+        f"Selamat datang, {user['nama']}. Ringkasan operasional untuk "
+        "memantau dan memvalidasi pekerjaan inventaris."
     )
     _, mulai, selesai = pilih_periode("periode_koordinator")
+    utama = db.kpi_utama(mulai, selesai)
+    aktif = db.list_peminjaman_aktif(pengguna=user)
 
+    st.subheader("Empat KPI Utama")
+    k1, k2, k3, k4 = st.columns(4)
+    k1.metric("Peminjaman Dalam Proses", utama["peminjaman_proses"])
+    k1.caption("Daftar transaksi tersedia pada rincian di bawah.")
+    k2.metric("Total Omzet Bulan Ini", rupiah(utama["omzet"]))
+    k2.caption("Rincian pendapatan layanan/peminjaman.")
+    k3.metric("Laba Bersih Bulan Ini", rupiah(utama["laba"]))
+    k3.caption(f"Rincian beban inventaris {rupiah(utama['beban'])}.")
+    k4.metric("Kerugian Barang Rusak & Hilang", rupiah(utama["kerugian"]))
+    k4.caption("Estimasi biaya rusak dan nilai penggantian barang hilang.")
+
+    with st.expander("🔎 Daftar Peminjaman Dalam Proses"):
+        tabel_transaksi(aktif)
+    with st.expander("🔎 Rincian Omzet"):
+        _tabel_kas_ringkas(utama["rincian_omzet"])
+    with st.expander("🔎 Rincian Beban Inventaris"):
+        _tabel_kas_ringkas(utama["rincian_beban"])
+    with st.expander("🔎 Rincian Kerugian & Usulan"):
+        _tabel_kerugian_ringkas(utama["rincian_kerugian"])
+    st.caption(
+        f"Kompensasi diterima: **{rupiah(utama['kompensasi'])}** "
+        "(kategori penerimaan terpisah dari omzet)."
+    )
+
+    st.divider()
+    st.subheader("Indikator Tambahan")
     sedia = db.kpi_ketersediaan_barang()
     populer = db.kpi_barang_populer(mulai, selesai, limit=5)
     telat = db.list_peminjaman(["Terlambat"], pengguna=user)
     periksa = db.kpi_status_pemeriksaan()
 
-    st.subheader("Indikator Kinerja Utama")
     k1, k2, k3, k4 = st.columns(4)
     k1.metric("Ketersediaan Barang", f"{sedia['tersedia']} unit")
     k1.caption(
@@ -420,7 +535,6 @@ def dashboard_koordinator(user):
         f"{periksa['total']} rincian"
     )
 
-    st.divider()
     st.subheader("Barang Paling Sering Dipinjam")
     if not populer:
         st.caption("Belum ada peminjaman pada periode ini.")
@@ -471,6 +585,7 @@ def dashboard_koordinator(user):
         st.dataframe(df, hide_index=True)
 
 
+
 def dashboard_bendahara(user):
     st.header("🏠 Dashboard Bendahara HMAB")
     st.caption(
@@ -517,216 +632,22 @@ def halaman_dashboard():
     if not boleh("lihat_dashboard"):
         return
     user = pengguna()
-    if user["role"] == db.ROLE_PEMINJAM:
+    role = db.normalisasi_role(user["role"])
+    if role == db.ROLE_PEMINJAM:
         dashboard_peminjam(user)
         return
-    if user["role"] == db.ROLE_KETUA:
+    if role == db.ROLE_KETUA:
         dashboard_ketua(user)
         return
-    if user["role"] == db.ROLE_KOORDINATOR:
+    if role == db.ROLE_KOORDINATOR:
         dashboard_koordinator(user)
         return
-    if user["role"] == db.ROLE_BENDAHARA:
-        dashboard_bendahara(user)
+    if role == db.ROLE_STAFF:
+        dashboard_staff(user)
         return
-
-    st.header("🏠 Dashboard")
-    st.caption(
-        "Urutan informasi: ringkasan KPI → perlu tindakan → aktivitas → "
-        "inventaris → keuangan."
-    )
-
-    s = db.statistik()
-    keu = db.ringkasan_kas_bulan()
-    rugi = db.kerugian_barang()
-
-    with st.expander("ℹ️ Cara membaca dashboard"):
-        st.markdown(
-            """
-            1. **Ringkasan Utama** — 4 KPI utama: peminjaman dalam proses,
-               omzet & laba bersih bulan ini, serta kerugian barang rusak/hilang.
-            2. **Perlu Tindakan** — pengajuan yang menunggu persetujuan,
-               transaksi terlambat, dan transaksi yang mendekati batas.
-            3. **Aktivitas Peminjaman** — grafik 30 hari dan transaksi terbaru.
-            4. **Kondisi & Stok Inventaris** — kondisi barang dan stok tersedia.
-            5. **Keuangan Bulan Ini** — kas masuk, kas keluar, dan selisih bersih.
-            """
-        )
-
-    # 1. Ringkasan utama ---------------------------------------------------
-    st.subheader("1. Ringkasan Utama")
-    kolom = st.columns(4)
-    kolom[0].metric(
-        "Peminjaman dalam Proses", s["transaksi_berjalan"],
-        help="Transaksi yang belum selesai (termasuk menunggu persetujuan).",
-    )
-    with kolom[1]:
-        st.metric("Omzet Bulan Ini", rupiah(keu["masuk"]))
-        st.caption(f"Laba bersih: **{rupiah(keu['laba'])}**")
-    with kolom[2]:
-        st.metric("Kerugian Barang Rusak", rupiah(rugi["rusak"]))
-        st.caption(f"{rugi['jml_rusak']} laporan kerusakan")
-    with kolom[3]:
-        st.metric("Kerugian Barang Hilang", rupiah(rugi["hilang"]))
-        st.caption(f"{rugi['jml_hilang']} laporan kehilangan")
-
-    # 2. Perlu tindakan ----------------------------------------------------
-    st.divider()
-    st.subheader("2. Perlu Tindakan")
-    menunggu_rows = db.list_pengajuan(["Menunggu Persetujuan"], pengguna=user)
-    telat = db.list_peminjaman(["Terlambat"], pengguna=user)
-    dekat = db.mendekati_batas(3)
-
-    k1, k2, k3 = st.columns(3)
-    k1.metric("Menunggu Persetujuan", len(menunggu_rows))
-    k2.metric("Terlambat", len(telat))
-    k3.metric("Mendekati Batas (≤ 3 hari)", len(dekat))
-
-    if menunggu_rows:
-        st.warning(
-            f"📥 Ada **{len(menunggu_rows)} pengajuan** yang menunggu "
-            "persetujuan Admin/Pengurus."
-        )
-    if telat:
-        st.warning(
-            f"⚠️ Ada **{len(telat)} transaksi** yang melewati batas waktu "
-            "pengembalian. Segera tindak lanjuti."
-        )
-    else:
-        st.success("✅ Tidak ada transaksi yang terlambat.")
-    if dekat:
-        st.info(
-            f"⏰ Ada **{len(dekat)} transaksi** yang mendekati batas "
-            "pengembalian (≤ 3 hari)."
-        )
-
-    tab_menunggu, tab_telat, tab_dekat = st.tabs([
-        f"⏳ Menunggu Persetujuan ({len(menunggu_rows)})",
-        f"⚠️ Terlambat ({len(telat)})",
-        f"⏰ Mendekati Batas ({len(dekat)})",
-    ])
-    with tab_menunggu:
-        if not menunggu_rows:
-            st.caption("Tidak ada pengajuan yang menunggu persetujuan.")
-        else:
-            tabel_transaksi(menunggu_rows)
-    with tab_telat:
-        if not telat:
-            st.caption("Tidak ada keterlambatan.")
-        else:
-            df = ke_dataframe(telat)[["id", "nama", "nim", "batas_kembali",
-                                      "hari_terlambat"]]
-            df = df.rename(columns={
-                "id": "ID", "nama": "Peminjam", "nim": "NIM",
-                "batas_kembali": "Batas Kembali",
-                "hari_terlambat": "Hari Terlambat",
-            })
-            df = format_tanggal(df, ["Batas Kembali"])
-            st.dataframe(df, hide_index=True)
-    with tab_dekat:
-        if not dekat:
-            st.caption("Tidak ada transaksi yang mendekati batas.")
-        else:
-            df = ke_dataframe(dekat).rename(columns={
-                "id": "ID", "batas_kembali": "Batas Kembali",
-                "nama": "Peminjam", "nim": "NIM", "sisa_barang": "Sisa",
-            })
-            df = format_tanggal(df, ["Batas Kembali"])
-            st.dataframe(df, hide_index=True)
-
-    # 3. Aktivitas peminjaman ---------------------------------------------
-    st.divider()
-    st.subheader("3. Aktivitas Peminjaman")
-    st.markdown("**Grafik 30 Hari Terakhir**")
-    aktivitas = db.aktivitas_peminjaman(30)
-    if not aktivitas:
-        st.caption("Belum ada aktivitas peminjaman dalam 30 hari terakhir.")
-    else:
-        df_akt = ke_dataframe(aktivitas).set_index("tanggal")
-        st.bar_chart(df_akt)
-
-    st.markdown("**Transaksi Terbaru**")
-    terbaru = db.transaksi_terbaru(6)
-    if not terbaru:
-        st.caption("Belum ada transaksi.")
-    else:
-        df = ke_dataframe(terbaru)
-        df["Status"] = df.apply(
-            lambda r: "Menunggu Persetujuan"
-            if r["status_pengajuan"] == "Menunggu"
-            else ("Ditolak" if r["status_pengajuan"] == "Ditolak" else r["status"]),
-            axis=1,
-        )
-        df = df.rename(columns={
-            "id": "ID", "tanggal_pinjam": "Tgl Pinjam",
-            "batas_kembali": "Batas Kembali", "nama": "Peminjam",
-            "nim": "NIM", "total_barang": "Total Barang",
-        })
-        df = format_tanggal(df, ["Tgl Pinjam", "Batas Kembali"])
-        st.dataframe(
-            df[["ID", "Peminjam", "NIM", "Tgl Pinjam", "Batas Kembali",
-                "Total Barang", "Status"]],
-            hide_index=True,
-        )
-
-    # 4. Inventaris --------------------------------------------------------
-    st.divider()
-    st.subheader("4. Kondisi & Stok Inventaris")
-    st.markdown("**Ringkasan Kondisi**")
-    kondisi = db.ringkasan_kondisi()
-    if not kondisi:
-        st.caption("Belum ada data inventaris.")
-    else:
-        df_kondisi = ke_dataframe(kondisi).rename(
-            columns={"kondisi": "Kondisi", "jenis_barang": "Jenis Barang",
-                     "unit": "Unit"}
-        )
-        kiri, kanan = st.columns([1, 1])
-        with kiri:
-            st.bar_chart(df_kondisi.set_index("Kondisi")["Unit"])
-        with kanan:
-            st.dataframe(df_kondisi, hide_index=True)
-
-    st.markdown("**Stok Barang**")
-    barang = db.list_barang()
-    if not barang:
-        st.caption("Belum ada data barang.")
-    else:
-        df = ke_dataframe(barang)[["kode", "nama", "kategori", "jumlah_total",
-                                   "jumlah_tersedia", "kondisi", "status"]]
-        df = df.rename(columns={
-            "kode": "Kode", "nama": "Nama Barang", "kategori": "Kategori",
-            "jumlah_total": "Total", "jumlah_tersedia": "Tersedia",
-            "kondisi": "Kondisi", "status": "Status",
-        })
-        st.dataframe(df, hide_index=True)
-
-    # 5. Keuangan ----------------------------------------------------------
-    if db.bisa(user, "lihat_laporan"):
-        st.divider()
-        st.subheader("5. Keuangan Bulan Ini")
-        c1, c2, c3 = st.columns(3)
-        c1.metric("Kas Masuk", rupiah(keu["masuk"]))
-        c2.metric("Kas Keluar", rupiah(keu["keluar"]))
-        c3.metric("Selisih Bersih", rupiah(keu["selisih"]))
-        st.caption(
-            "Rumus: **Selisih Bersih Kas = Total Kas Masuk - Total Kas Keluar**."
-        )
-        kas_bulan_ini = db.list_kas(bulan=keu["bulan"], pengguna=user)
-        if not kas_bulan_ini:
-            st.caption("Belum ada pencatatan uang masuk/keluar bulan ini.")
-        else:
-            df_kas = ke_dataframe(kas_bulan_ini)
-            harian = df_kas.groupby(
-                ["tanggal", "jenis"]
-            )["jumlah"].sum().unstack(fill_value=0)
-            st.bar_chart(harian)
-
-
-# ---------------------------------------------------------------------------
-# Data barang
-# ---------------------------------------------------------------------------
-
+    # fallback aman
+    dashboard_staff(user)
+    return
 
 def halaman_barang():
     if not boleh("lihat_barang"):
@@ -764,7 +685,7 @@ def halaman_barang():
             )
             kolom = ["Kode", "Nama Barang", "Kategori", "Total", "Tersedia",
                      "Kondisi", "Lokasi", "Status"]
-            if user["role"] != db.ROLE_PEMINJAM:
+            if db.normalisasi_role(user["role"]) != db.ROLE_PEMINJAM:
                 df["Harga Beli"] = df["Harga Beli"].map(rupiah)
                 df["Biaya Perbaikan"] = df["Biaya Perbaikan"].map(rupiah)
                 kolom += ["Harga Beli", "Biaya Perbaikan"]
@@ -1044,25 +965,25 @@ def halaman_peminjam():
 
 def halaman_ajukan():
     user = pengguna()
-    mencatat = user["role"] != db.ROLE_PEMINJAM
+    mencatat = db.normalisasi_role(user["role"]) != db.ROLE_PEMINJAM
     izin = "catat_peminjaman" if mencatat else "ajukan_peminjaman"
     if not boleh(izin):
         return
     st.header("📝 Catat Peminjaman" if mencatat else "📝 Ajukan Peminjaman")
     if mencatat:
         st.caption(
-            "Catat peminjaman atas nama peminjam. Stok baru dipotong setelah "
-            "pengajuan disetujui Admin/Pengurus atau Petugas sesuai penugasan "
-            "dan barang diserahkan Petugas."
+            "Catat peminjaman langsung saat permintaan diterima. Sistem "
+            "memeriksa stok siap pakai, memotong stok otomatis, dan mencatat "
+            "serah terima tanpa tahap persetujuan."
         )
     else:
         st.caption(
-            "Satu pengajuan dapat memuat beberapa barang. Stok baru dipotong "
-            "setelah pengajuan disetujui Admin/Pengurus atau Petugas sesuai "
-            "penugasan dan barang diserahkan Petugas."
+            "Satu transaksi dapat memuat beberapa barang. Sistem memeriksa "
+            "stok siap pakai dan langsung mencatat transaksi tanpa tahap "
+            "persetujuan."
         )
 
-    if user["role"] == db.ROLE_PEMINJAM:
+    if db.normalisasi_role(user["role"]) == db.ROLE_PEMINJAM:
         data_peminjam = db.get_peminjam(user["peminjam_id"])
         if data_peminjam is None:
             st.error("Akun Anda belum terhubung ke data peminjam. Hubungi Admin.")
@@ -1196,7 +1117,10 @@ def halaman_pengajuan():
         return
     user = pengguna()
     st.header("📥 Pengajuan Peminjaman")
-    st.caption("Periksa pengajuan, lalu setujui atau tolak sesuai kewenangan.")
+    st.info(
+        "Alur revisi: peminjaman dicatat langsung tanpa persetujuan. Halaman ini "
+        "dipakai untuk memantau/memproses data lama yang masih berstatus Menunggu."
+    )
 
     tab_menunggu, tab_semua = st.tabs(["⏳ Menunggu Persetujuan", "📋 Semua Pengajuan"])
 
@@ -1279,8 +1203,10 @@ def halaman_penyerahan():
     user = pengguna()
     st.header("📦 Penyerahan Barang")
     st.caption(
-        "Catat penyerahan untuk pengajuan yang sudah disetujui. "
-        "Stok tersedia berkurang pada tahap ini."
+        "Menu ini dipakai untuk data lama yang masih menunggu penyerahan. "
+        "Pada alur revisi, transaksi langsung aktif dan stok dipotong saat "
+        "pencatatan; tombol di bawah hanya mengonfirmasi tanpa memotong stok "
+        "dua kali."
     )
     rows = db.list_siap_serah(pengguna=user)
     if not rows:
@@ -2199,6 +2125,7 @@ def halaman_akses():
     with tab_daftar:
         rows = db.list_pengguna(pengguna=user)
         df = ke_dataframe(rows)
+        df["role"] = df["role"].map(db.normalisasi_role)
         df["Status Peminjam"] = df["nama_peminjam"].fillna("-")
         df = df.rename(columns={
             "id": "ID", "username": "Username", "nama": "Nama",
@@ -2213,17 +2140,12 @@ def halaman_akses():
             "daftar_akun.csv", "unduh_akun",
         )
         jumlah = df["Role"].value_counts()
-        baris1 = st.columns(3)
-        baris1[0].metric("Admin", int(jumlah.get(db.ROLE_ADMIN, 0)))
-        baris1[1].metric("Petugas", int(jumlah.get(db.ROLE_PETUGAS, 0)))
-        baris1[2].metric("Peminjam", int(jumlah.get(db.ROLE_PEMINJAM, 0)))
-        baris2 = st.columns(3)
-        baris2[0].metric("Ketua HMAB",
-                         int(jumlah.get(db.ROLE_KETUA, 0)))
-        baris2[1].metric("Koordinator Inventaris",
-                         int(jumlah.get(db.ROLE_KOORDINATOR, 0)))
-        baris2[2].metric("Bendahara HMAB",
-                         int(jumlah.get(db.ROLE_BENDAHARA, 0)))
+        baris = st.columns(4)
+        baris[0].metric("Ketua HMAB", int(jumlah.get(db.ROLE_KETUA, 0)))
+        baris[1].metric("Koordinator", int(jumlah.get(db.ROLE_KOORDINATOR, 0)))
+        baris[2].metric("Staff Inventaris",
+                        int(jumlah.get(db.ROLE_STAFF, 0)))
+        baris[3].metric("Peminjam", int(jumlah.get(db.ROLE_PEMINJAM, 0)))
 
     with tab_tambah:
         peminjam_rows = db.list_peminjam(pengguna=user)
@@ -2315,55 +2237,76 @@ def halaman_akses():
                 st.error(str(e))
 
     with tab_matriks:
-        st.markdown("**A. Daftar Tindakan/Fitur dan Hak Akses**")
+        st.markdown("**A. Daftar Tindakan/Fitur dan Hak Akses (Revisi)**")
         data = []
+
+        def tanda(role, aksi):
+            if aksi == "ajukan_peminjaman":
+                return "✓ via akun peminjam"
+            return "✓" if db.bisa({"role": role}, aksi) else "–"
+
         for aksi, nama in db.AKSI_UTAMA:
             data.append({
                 "Tindakan": nama,
-                "Admin": "✓" if db.bisa({"role": db.ROLE_ADMIN}, aksi) else "–",
-                "Petugas": "✓" if db.bisa({"role": db.ROLE_PETUGAS}, aksi) else "–",
-                "Peminjam": "✓" if db.bisa({"role": db.ROLE_PEMINJAM}, aksi) else "–",
-                "Ketua": "✓" if db.bisa({"role": db.ROLE_KETUA}, aksi) else "–",
-                "Koordinator": "✓" if db.bisa({"role": db.ROLE_KOORDINATOR}, aksi) else "–",
-                "Bendahara": "✓" if db.bisa({"role": db.ROLE_BENDAHARA}, aksi) else "–",
+                "Ketua HMAB": tanda(db.ROLE_KETUA, aksi),
+                "Koordinator/Kepala Inventaris": tanda(db.ROLE_KOORDINATOR, aksi),
+                "Admin/Staff Inventaris": tanda(db.ROLE_STAFF, aksi),
             })
         st.dataframe(pd.DataFrame(data), hide_index=True)
         st.caption(
-            "Admin/Petugas **mencatat** peminjaman atas nama peminjam, "
-            "sedangkan Peminjam **mengajukan** untuk dirinya sendiri. "
-            "Role Ketua, Koordinator, dan Bendahara hanya memiliki akses "
-            "dashboard KPI (read-only). Pembatasan role juga diterapkan di "
-            "backend (`db.pastikan`), bukan hanya menyembunyikan menu."
+            "Revisi alur: **tanpa persetujuan**. Staff mencatat transaksi langsung saat permintaan diterima dan stok tersedia. "
+            "Staff dapat input operasional, tetapi tidak menghapus data utama, tidak menetapkan kompensasi, dan tidak melihat ringkasan keuangan menyeluruh. "
+            "Pembatasan role juga diterapkan di backend (`db.pastikan`)."
         )
 
         st.divider()
-        st.markdown("**B. Batas Kewenangan Pengguna**")
+        st.markdown("**B. Batas Kewenangan Pengguna dan Alasan**")
         batas = [
-            ("Menghapus atau mengubah data inventaris", "Boleh",
-             "Sesuai kewenangan", "Tidak boleh"),
-            ("Mengubah jumlah stok barang", "Boleh",
-             "Boleh sesuai tugas", "Tidak boleh"),
-            ("Menyetujui pengajuan peminjaman", "Boleh",
-             "Boleh sesuai penugasan", "Tidak boleh"),
-            ("Menentukan kompensasi kerusakan", "Boleh",
-             "Memeriksa dan memberi usulan", "Tidak boleh"),
-            ("Mengelola kas masuk dan keluar", "Boleh",
-             "Sesuai kewenangan", "Tidak boleh"),
-            ("Melihat laporan keuangan", "Boleh",
-             "Sesuai kewenangan", "Tidak boleh"),
-            ("Melihat audit trail", "Boleh", "Tidak boleh", "Tidak boleh"),
-            ("Mengajukan peminjaman", "Tidak untuk fungsi admin",
-             "Tidak untuk fungsi petugas", "Boleh"),
-            ("Melihat riwayat peminjaman", "Semua transaksi",
-             "Sesuai tugas", "Milik sendiri"),
-            ("Melaporkan kerusakan barang", "Boleh", "Boleh", "Boleh"),
-            ("Mengajukan pengembalian barang", "Tidak untuk fungsi admin",
-             "Tidak untuk fungsi petugas", "Boleh"),
+            ("Mengubah data inventaris",
+             "Mengawasi dan memastikan data aset benar; seluruh perubahan tercatat.",
+             "Dapat mengubah sesuai kewenangan untuk menjaga data operasional tetap akurat.",
+             "Dapat menambah/memperbarui data operasional; perubahan tercatat dan dapat diverifikasi."),
+            ("Mengubah jumlah/status stok",
+             "Mengawasi keseluruhan aset dan memastikan laporan sesuai kondisi nyata.",
+             "Memvalidasi perubahan stok dan melakukan koreksi bila ada selisih.",
+             "Dapat memperbarui stok saat barang masuk/dipinjam/kembali/rusak/hilang; wajib berdasarkan transaksi/bukti."),
+            ("Mencatat peminjaman tanpa persetujuan",
+             "Memantau transaksi dan memastikan prosedur berjalan.",
+             "Mengawasi transaksi, ketersediaan barang, dan kepatuhan pencatatan.",
+             "Langsung mencatat transaksi saat permintaan diterima. Tidak ada tahap menyetujui/menolak; sistem cek stok."),
+            ("Mencatat barang keluar dan pengembalian",
+             "Melakukan pengawasan atas pergerakan aset.",
+             "Memantau dan memeriksa transaksi serta kondisi barang.",
+             "Mencatat tanggal, peminjam, barang, jumlah, jatuh tempo, serah terima, kembali, dan kondisi barang."),
+            ("Memeriksa kondisi barang",
+             "Memantau hasil pemeriksaan dan tindak lanjut.",
+             "Pemeriksaan/validasi kondisi dan menentukan rekomendasi teknis.",
+             "Pemeriksaan awal, dokumentasi, dan memasukkan temuan; kasus khusus diteruskan ke Koordinator."),
+            ("Kerusakan/kehilangan dan kompensasi",
+             "Menetapkan keputusan akhir kompensasi dan kebijakan organisasi.",
+             "Memeriksa kasus, menghitung, dan mengusulkan nominal serta tindak lanjut.",
+             "Membuat laporan awal, melampirkan bukti, mencatat status; tidak menetapkan nominal kompensasi."),
+            ("Harga dan biaya perbaikan",
+             "Mengawasi nilai aset dan menyetujui kebijakan/keputusan penting.",
+             "Memvalidasi harga dan biaya berdasarkan bukti serta mengusulkan tindak lanjut.",
+             "Memasukkan data harga/estimasi/tagihan dan bukti pendukung; Koordinator memvalidasi."),
+            ("Kas masuk dan kas keluar",
+             "Mengawasi keseluruhan arus kas dan laporan keuangan.",
+             "Memeriksa transaksi keuangan terkait inventaris sesuai penugasan.",
+             "Input pembayaran kompensasi dan pengeluaran operasional dengan bukti; tidak mengubah laporan keuangan menyeluruh."),
+            ("Dashboard dan KPI",
+             "Melihat seluruh KPI untuk evaluasi dan keputusan organisasi.",
+             "Melihat rincian operasional dan keuangan inventaris untuk mengendalikan pekerjaan.",
+             "Melihat data kerja yang diperlukan; tidak mengakses ringkasan keuangan menyeluruh."),
+            ("Audit trail",
+             "Akses penuh untuk pengawasan dan pertanggungjawaban.",
+             "Melihat perubahan yang relevan dengan pengelolaan inventaris.",
+             "Melihat aktivitas sendiri; seluruh tindakan tetap direkam dan dapat diperiksa Ketua/Koordinator."),
         ]
         st.dataframe(
             pd.DataFrame(
                 batas,
-                columns=["Tindakan", "Admin", "Petugas", "Peminjam"],
+                columns=["Tindakan", "Ketua HMAB", "Koordinator/Kepala Inventaris", "Admin/Staff Inventaris"],
             ),
             hide_index=True,
         )
@@ -2484,7 +2427,7 @@ MENU = {
     "dashboard": ("🏠 Dashboard", halaman_dashboard),
     "barang": ("📦 Data Barang", halaman_barang),
     "peminjam": ("👥 Data Peminjam", halaman_peminjam),
-    "ajukan": ("📝 Ajukan Peminjaman", halaman_ajukan),
+    "ajukan": ("📝 Catat Peminjaman", halaman_ajukan),
     "pengajuan": ("📥 Pengajuan", halaman_pengajuan),
     "penyerahan": ("📦 Penyerahan", halaman_penyerahan),
     "pengembalian": ("📤 Pengembalian", halaman_pengembalian),
@@ -2495,27 +2438,29 @@ MENU = {
     "laporan": ("📊 Laporan", halaman_laporan),
     "akses": ("🔐 Akun & Role", halaman_akses),
     "audit": ("🧾 Audit Trail", halaman_audit),
-    "status": ("📌 Status Pengajuan", None),
+    "status": ("📌 Status Peminjaman", None),
     "ajukan_pengembalian": ("📤 Ajukan Pengembalian", halaman_ajukan_pengembalian),
 }
 
+# Menu sesuai revisi: tanpa tahap persetujuan. Pencatatan langsung.
 MENU_ROLE = {
-    db.ROLE_ADMIN: [
-        "dashboard", "barang", "peminjam", "ajukan", "pengajuan", "penyerahan",
+    db.ROLE_KETUA: [
+        "dashboard", "barang", "peminjam", "ajukan", "penyerahan",
         "pengembalian", "kerusakan", "kompensasi", "keuangan",
         "riwayat", "laporan", "akses", "audit",
     ],
-    db.ROLE_PETUGAS: [
-        "dashboard", "barang", "peminjam", "ajukan", "pengajuan", "penyerahan",
+    db.ROLE_KOORDINATOR: [
+        "dashboard", "barang", "peminjam", "ajukan", "penyerahan",
+        "pengembalian", "kerusakan", "keuangan", "riwayat", "laporan", "audit",
+    ],
+    db.ROLE_STAFF: [
+        "dashboard", "barang", "peminjam", "ajukan", "penyerahan",
         "pengembalian", "kerusakan", "keuangan", "riwayat", "laporan",
     ],
     db.ROLE_PEMINJAM: [
         "dashboard", "barang", "ajukan", "status", "ajukan_pengembalian",
         "kerusakan", "riwayat",
     ],
-    db.ROLE_KETUA: ["dashboard"],
-    db.ROLE_KOORDINATOR: ["dashboard"],
-    db.ROLE_BENDAHARA: ["dashboard"],
 }
 
 
@@ -2523,8 +2468,10 @@ def halaman_status_peminjam():
     if not boleh("lihat_status"):
         return
     user = pengguna()
-    st.header("📌 Status Pengajuan Saya")
-    st.caption("Pantau status pengajuan dan riwayat peminjaman milik Anda.")
+    st.header("📌 Status Peminjaman Saya")
+    st.caption(
+        "Pantau status peminjaman milik Anda. Pencatatan langsung tanpa tahap persetujuan."
+    )
     loans = db.list_peminjaman(pengguna=user)
     tabel_transaksi(loans, kolom_tambahan={"status_pengajuan": "Status Pengajuan"})
     if loans:
@@ -2540,16 +2487,15 @@ def halaman_status_peminjam():
         detail_transaksi_ringkas(pilihan)
 
 
-MENU["status"] = ("📌 Status Pengajuan", halaman_status_peminjam)
+MENU["status"] = ("📌 Status Peminjaman", halaman_status_peminjam)
 
 user = pengguna()
-role = user["role"]
+role_asli = user["role"]
+role = db.normalisasi_role(role_asli)
 kunci_menu = MENU_ROLE.get(role, ["dashboard"])
-# Admin/Petugas mencatat peminjaman atas nama peminjam, bukan mengajukan
-# untuk dirinya sendiri; Peminjam tetap memakai label "Ajukan Peminjaman".
+# Peminjam memakai label Ajukan; role pengelola memakai Catat.
 LABEL_KHUSUS = {
-    (db.ROLE_ADMIN, "ajukan"): "📝 Catat Peminjaman",
-    (db.ROLE_PETUGAS, "ajukan"): "📝 Catat Peminjaman",
+    (db.ROLE_PEMINJAM, "ajukan"): "📝 Ajukan Peminjaman",
 }
 label_menu = {
     k: LABEL_KHUSUS.get((role, k), MENU[k][0]) for k in kunci_menu
@@ -2561,17 +2507,15 @@ with st.sidebar:
     pilihan_label = st.radio(
         "Menu", list(label_menu.values()), label_visibility="collapsed"
     )
-    if role in db.ROLE_KEPUTUSAN:
-        st.caption("Akses: **Dashboard KPI** (read-only)")
-    elif role == db.ROLE_PEMINJAM:
+    if role == db.ROLE_PEMINJAM:
         st.caption(
-            "Alur: **Ajukan** → **Persetujuan** → **Penyerahan** → "
-            "**Pengembalian**"
+            "Alur: **Ajukan/Catat** → **Barang Keluar** → "
+            "**Pengembalian** (tanpa persetujuan)"
         )
     else:
         st.caption(
-            "Alur: **Catat** → **Persetujuan** → **Penyerahan** → "
-            "**Pengembalian**"
+            "Alur: **Catat** → **Serah Terima** → **Pengembalian** "
+            "(tanpa persetujuan)"
         )
     pilihan_menu = next(
         k for k, v in label_menu.items() if v == pilihan_label
@@ -2579,8 +2523,7 @@ with st.sidebar:
     st.divider()
     stat = db.statistik()
     st.caption(
-        f"📌 {stat['pengajuan_menunggu']} menunggu · "
-        f"{stat['transaksi_berjalan']} proses · {stat['terlambat']} terlambat"
+        f"📌 {stat['transaksi_berjalan']} aktif · {stat['terlambat']} terlambat"
     )
     st.caption("🗄️ Database: `data_hmj.db`")
     st.divider()

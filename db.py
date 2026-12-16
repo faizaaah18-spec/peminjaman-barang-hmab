@@ -21,90 +21,133 @@ DB_PATH = Path(__file__).resolve().parent / "data_hmj.db"
 # Konstanta role dan tindakan
 # ---------------------------------------------------------------------------
 
-ROLE_ADMIN = "Admin"
-ROLE_PETUGAS = "Petugas"
-ROLE_PEMINJAM = "Peminjam"
-# Role pemegang keputusan bisnis (dokumen revisi KPI dashboard).
 ROLE_KETUA = "Ketua HMAB"
 ROLE_KOORDINATOR = "Koordinator Inventaris"
-ROLE_BENDAHARA = "Bendahara HMAB"
-ROLES = [
-    ROLE_ADMIN, ROLE_PETUGAS, ROLE_PEMINJAM,
-    ROLE_KETUA, ROLE_KOORDINATOR, ROLE_BENDAHARA,
-]
-ROLE_KEPUTUSAN = [ROLE_KETUA, ROLE_KOORDINATOR, ROLE_BENDAHARA]
+ROLE_STAFF = "Admin/Staff Inventaris"
+ROLE_PEMINJAM = "Peminjam"
+# Alias role lama agar akun/data lama tetap bisa login dan dipetakan aman.
+ROLE_ADMIN = "Admin"  # legacy -> diperlakukan sebagai Ketua HMAB
+ROLE_PETUGAS = "Petugas"  # legacy -> diperlakukan sebagai Admin/Staff Inventaris
+ROLE_BENDAHARA = "Bendahara HMAB"  # legacy -> diperlakukan sebagai Koordinator
 
-# 22 tindakan utama yang diminta pada dokumen revisi.
+ROLES = [ROLE_KETUA, ROLE_KOORDINATOR, ROLE_STAFF, ROLE_PEMINJAM]
+ROLES_ALIAS = {
+    ROLE_ADMIN: ROLE_KETUA,
+    ROLE_PETUGAS: ROLE_STAFF,
+    ROLE_BENDAHARA: ROLE_KOORDINATOR,
+    "Ketua": ROLE_KETUA,
+    "Koordinator/Kepala Inventaris": ROLE_KOORDINATOR,
+    "Admin/Staff": ROLE_STAFF,
+}
+ROLE_KEPUTUSAN = [ROLE_KETUA, ROLE_KOORDINATOR]
+
+
+def normalisasi_role(role):
+    role = str(role or "").strip()
+    if role in ROLES:
+        return role
+    return ROLES_ALIAS.get(role, role)
+
+
+# 28 tindakan utama sesuai dokumen revisi role & KPI.
 AKSI_UTAMA = [
-    ("login", "Login dan logout"),
-    ("lihat_dashboard", "Melihat dashboard sesuai hak akses"),
-    ("kelola_akses", "Mengelola akun pengguna dan role"),
-    ("tambah_barang", "Menambah data barang"),
-    ("ubah_barang", "Mengubah data barang"),
-    ("lihat_barang", "Melihat data dan ketersediaan barang"),
-    ("update_stok", "Memperbarui jumlah stok"),
-    ("ajukan_peminjaman", "Mengajukan peminjaman (Peminjam)"),
-    ("catat_peminjaman", "Mencatat peminjaman atas nama peminjam"),
-    ("lihat_status", "Melihat status pengajuan"),
-    ("periksa_pengajuan", "Memeriksa pengajuan peminjaman"),
-    ("setujui_pengajuan", "Menyetujui atau menolak pengajuan"),
-    ("catat_penyerahan", "Mencatat penyerahan barang"),
-    ("ajukan_pengembalian", "Mengajukan pengembalian barang"),
+    ("login", "Login ke aplikasi"),
+    ("lihat_dashboard", "Melihat dashboard sesuai role"),
+    ("lihat_barang", "Melihat data barang dan ketersediaan stok"),
+    ("tambah_barang", "Menambah data barang/inventaris"),
+    ("ubah_barang", "Mengubah data barang/inventaris"),
+    ("hapus_barang", "Menghapus data barang/inventaris"),
+    ("kelola_peminjam", "Mengelola data peminjam"),
+    ("ajukan_peminjaman", "Mengajukan peminjaman sebagai peminjam"),
+    ("catat_peminjaman", "Mencatat transaksi peminjaman"),
+    ("catat_penyerahan", "Mencatat barang keluar/serah terima"),
     ("catat_pengembalian", "Mencatat pengembalian barang"),
-    ("periksa_kondisi", "Memeriksa dan memperbarui kondisi barang"),
-    ("catat_keterlambatan", "Mencatat keterlambatan pengembalian"),
-    ("catat_kerusakan", "Mencatat kerusakan atau kehilangan"),
-    ("kelola_kompensasi", "Menentukan dan menyetujui kompensasi"),
-    ("kas_masuk", "Mencatat pembayaran kompensasi atau kas masuk"),
-    ("kas_keluar", "Mencatat biaya perbaikan atau pembelian pengganti"),
+    ("update_status_transaksi", "Memperbarui status transaksi peminjaman"),
+    ("pantau_ketersediaan", "Memantau ketersediaan dan status barang"),
+    ("pantau_keterlambatan", "Memantau keterlambatan pengembalian"),
+    ("catat_kerusakan", "Melaporkan kerusakan/kehilangan"),
+    ("periksa_kondisi", "Memeriksa kondisi barang setelah kembali"),
+    ("tindak_lanjut_kerusakan", "Menentukan tindak lanjut kerusakan/kehilangan"),
+    ("kelola_harga_barang", "Mengelola harga beli/harga penggantian"),
+    ("catat_biaya_perbaikan", "Mencatat estimasi/biaya perbaikan"),
+    ("kelola_kompensasi", "Menetapkan kompensasi/denda per barang"),
+    ("kas_masuk", "Mencatat pembayaran kompensasi/uang masuk"),
+    ("kas_keluar", "Mencatat pengeluaran pembelian/perbaikan/operasional"),
     ("lihat_riwayat", "Melihat riwayat transaksi"),
-    ("lihat_laporan", "Melihat dan mencetak laporan inventaris serta keuangan"),
-    ("lihat_audit", "Melihat audit trail atau riwayat aktivitas internal"),
+    ("lihat_laporan", "Melihat laporan inventaris dan peminjaman"),
+    ("lihat_laporan_keuangan", "Melihat laporan kas masuk dan kas keluar"),
+    ("lihat_ringkasan_keuangan", "Melihat ringkasan omzet, laba bersih, dan kerugian"),
+    ("lihat_audit", "Melihat audit trail/riwayat perubahan data"),
+    ("update_stok", "Mengubah jumlah/status stok"),
 ]
 
-# Tindakan tambahan (tetap dijaga hak aksesnya).
+# Tindakan tambahan (kompatibilitas internal / fitur lama yang masih dipakai).
 AKSI_TAMBAHAN = [
     ("logout", "Logout"),
-    ("hapus_barang", "Menghapus data barang"),
+    ("kelola_akses", "Mengelola akun pengguna dan role"),
     ("lihat_peminjam", "Melihat data peminjam"),
-    ("kelola_peminjam", "Menambah/mengubah data peminjam"),
     ("hapus_peminjam", "Menghapus data peminjam"),
+    ("lihat_status", "Melihat status pengajuan/peminjaman"),
+    ("periksa_pengajuan", "Memeriksa pengajuan peminjaman"),
+    ("setujui_pengajuan", "Menyetujui atau menolak pengajuan"),
+    ("ajukan_pengembalian", "Mengajukan pengembalian barang"),
+    ("catat_keterlambatan", "Mencatat keterlambatan pengembalian"),
 ]
 
 AKSI = dict(AKSI_UTAMA + AKSI_TAMBAHAN)
 
 HAK_AKSES = {
-    # Admin/Pengurus mencatat peminjaman, bukan mengajukan untuk dirinya
-    # sendiri (lihat Batas Kewenangan pada laporan revisi role).
-    ROLE_ADMIN: set(AKSI) - {"ajukan_peminjaman", "ajukan_pengembalian"},
-    ROLE_PETUGAS: {
+    # Ketua HMAB: pengawasan penuh, keputusan akhir, audit penuh.
+    ROLE_KETUA: {
+        "login", "logout", "lihat_dashboard", "kelola_akses",
+        "lihat_barang", "tambah_barang", "ubah_barang", "hapus_barang",
+        "lihat_peminjam", "kelola_peminjam", "hapus_peminjam",
+        "catat_peminjaman", "lihat_status",
+        "periksa_pengajuan", "setujui_pengajuan",
+        "catat_penyerahan", "catat_pengembalian",
+        "update_status_transaksi", "pantau_ketersediaan", "pantau_keterlambatan",
+        "catat_kerusakan", "periksa_kondisi", "catat_keterlambatan",
+        "tindak_lanjut_kerusakan", "kelola_harga_barang", "catat_biaya_perbaikan",
+        "kelola_kompensasi", "kas_masuk", "kas_keluar",
+        "lihat_riwayat", "lihat_laporan", "lihat_laporan_keuangan",
+        "lihat_ringkasan_keuangan", "lihat_audit", "update_stok",
+    },
+    # Koordinator: operasional + validasi + usulan; tanpa hapus barang & tanpa keputusan akhir kompensasi.
+    ROLE_KOORDINATOR: {
         "login", "logout", "lihat_dashboard",
-        "tambah_barang", "ubah_barang", "lihat_barang", "update_stok",
+        "lihat_barang", "tambah_barang", "ubah_barang",
         "lihat_peminjam", "kelola_peminjam",
         "catat_peminjaman", "lihat_status",
         "periksa_pengajuan", "setujui_pengajuan",
         "catat_penyerahan", "catat_pengembalian",
-        "periksa_kondisi", "catat_keterlambatan", "catat_kerusakan",
+        "update_status_transaksi", "pantau_ketersediaan", "pantau_keterlambatan",
+        "catat_kerusakan", "periksa_kondisi", "catat_keterlambatan",
+        "tindak_lanjut_kerusakan", "kelola_harga_barang", "catat_biaya_perbaikan",
         "kas_masuk", "kas_keluar",
-        "lihat_riwayat", "lihat_laporan",
+        "lihat_riwayat", "lihat_laporan", "lihat_laporan_keuangan",
+        "lihat_ringkasan_keuangan", "lihat_audit", "update_stok",
     },
+    # Admin/Staff Inventaris: input operasional harian; tanpa hapus data utama,
+    # tanpa keputusan kompensasi, tanpa ringkasan keuangan menyeluruh, audit aktivitas sendiri.
+    ROLE_STAFF: {
+        "login", "logout", "lihat_dashboard",
+        "lihat_barang", "tambah_barang", "ubah_barang",
+        "lihat_peminjam", "kelola_peminjam",
+        "catat_peminjaman", "lihat_status",
+        "catat_penyerahan", "catat_pengembalian",
+        "update_status_transaksi", "pantau_ketersediaan", "pantau_keterlambatan",
+        "catat_kerusakan", "periksa_kondisi", "catat_keterlambatan",
+        "kelola_harga_barang", "catat_biaya_perbaikan",
+        "kas_masuk", "kas_keluar",
+        "lihat_riwayat", "lihat_laporan", "lihat_laporan_keuangan",
+        "lihat_audit", "update_stok",
+    },
+    # Peminjam: akun mahasiswa untuk mengajukan peminjaman/pengembalian & melihat miliknya.
     ROLE_PEMINJAM: {
         "login", "logout", "lihat_dashboard",
         "lihat_barang", "ajukan_peminjaman", "lihat_status",
         "ajukan_pengembalian",
         "catat_kerusakan", "lihat_riwayat",
-    },
-    # Pemegang keputusan: hanya melihat dashboard KPI (read-only).
-    ROLE_KETUA: {
-        "login", "logout", "lihat_dashboard", "lihat_barang",
-        "lihat_riwayat", "lihat_laporan",
-    },
-    ROLE_KOORDINATOR: {
-        "login", "logout", "lihat_dashboard", "lihat_barang",
-        "lihat_riwayat", "lihat_laporan",
-    },
-    ROLE_BENDAHARA: {
-        "login", "logout", "lihat_dashboard", "lihat_laporan",
     },
 }
 
@@ -139,7 +182,10 @@ HARGA_BARANG = {
 }
 
 JENIS_KAS = ["Masuk", "Keluar"]
-KATEGORI_MASUK = ["Kompensasi", "Denda", "Donasi", "Lainnya"]
+KATEGORI_MASUK = [
+    "Layanan Peminjaman", "Peminjaman", "Kompensasi", "Denda", "Donasi",
+    "Lainnya",
+]
 KATEGORI_KELUAR = [
     "Perbaikan Barang", "Pembelian Barang", "Pembelian Komponen",
     "Perawatan Inventaris", "Lainnya",
@@ -202,14 +248,14 @@ def _ambil(pengguna, kunci, default=None):
 
 def bisa(pengguna, aksi):
     """True jika pengguna memiliki hak untuk melakukan aksi."""
-    role = _ambil(pengguna, "role")
+    role = normalisasi_role(_ambil(pengguna, "role"))
     return role in HAK_AKSES and aksi in HAK_AKSES[role]
 
 
 def pastikan(pengguna, aksi):
     """Lempar PermissionError jika pengguna tidak berhak."""
     if not bisa(pengguna, aksi):
-        role = _ambil(pengguna, "role") or "Tamu"
+        role = normalisasi_role(_ambil(pengguna, "role")) or "Tamu"
         nama = AKSI.get(aksi, aksi)
         raise PermissionError(
             f"Akses ditolak. Role {role} tidak berhak melakukan: {nama}."
@@ -221,7 +267,7 @@ def _nama_pengguna(pengguna):
 
 
 def _role_pengguna(pengguna):
-    return _ambil(pengguna, "role") or ROLE_ADMIN
+    return normalisasi_role(_ambil(pengguna, "role") or ROLE_KETUA)
 
 
 def _tulis_audit(conn, pengguna, aksi, keterangan="", detail=""):
@@ -650,6 +696,7 @@ def tambah_pengguna(username, nama, password, role, peminjam_id=None,
     nama = str(nama).strip()
     if not username or not nama:
         raise ValueError("Username dan nama wajib diisi.")
+    role = normalisasi_role(role)
     if role not in ROLES:
         raise ValueError("Role tidak valid.")
     if len(str(password)) < 6:
@@ -684,6 +731,7 @@ def ubah_pengguna(pengguna_id, username, nama, role, peminjam_id=None,
     nama = str(nama).strip()
     if not username or not nama:
         raise ValueError("Username dan nama wajib diisi.")
+    role = normalisasi_role(role)
     if role not in ROLES:
         raise ValueError("Role tidak valid.")
     if role == ROLE_PEMINJAM and not peminjam_id:
@@ -697,12 +745,14 @@ def ubah_pengguna(pengguna_id, username, nama, role, peminjam_id=None,
         ).fetchone()
         if lama is None:
             raise ValueError("Akun tidak ditemukan.")
-        if lama["role"] == ROLE_ADMIN and role != ROLE_ADMIN:
-            jumlah_admin = conn.execute(
-                "SELECT COUNT(*) FROM petugas WHERE role = ?", (ROLE_ADMIN,)
+        role_lama = normalisasi_role(lama["role"])
+        if role_lama == ROLE_KETUA and role != ROLE_KETUA:
+            jumlah_ketua = conn.execute(
+                "SELECT COUNT(*) FROM petugas WHERE role IN (?, ?)",
+                (ROLE_KETUA, ROLE_ADMIN),
             ).fetchone()[0]
-            if jumlah_admin <= 1:
-                raise ValueError("Minimal harus ada satu akun Admin.")
+            if jumlah_ketua <= 1:
+                raise ValueError("Minimal harus ada satu akun Ketua HMAB.")
         try:
             conn.execute(
                 """UPDATE petugas SET username = ?, nama = ?, role = ?,
@@ -737,12 +787,13 @@ def hapus_pengguna(pengguna_id, pengguna=None):
             raise ValueError("Akun tidak ditemukan.")
         if _ambil(pengguna, "id") == pengguna_id:
             raise ValueError("Anda tidak dapat menghapus akun sendiri.")
-        if target["role"] == ROLE_ADMIN:
-            jumlah_admin = conn.execute(
-                "SELECT COUNT(*) FROM petugas WHERE role = ?", (ROLE_ADMIN,)
+        if normalisasi_role(target["role"]) == ROLE_KETUA:
+            jumlah_ketua = conn.execute(
+                "SELECT COUNT(*) FROM petugas WHERE role IN (?, ?)",
+                (ROLE_KETUA, ROLE_ADMIN),
             ).fetchone()[0]
-            if jumlah_admin <= 1:
-                raise ValueError("Minimal harus ada satu akun Admin.")
+            if jumlah_ketua <= 1:
+                raise ValueError("Minimal harus ada satu akun Ketua HMAB.")
         conn.execute("DELETE FROM petugas WHERE id = ?", (pengguna_id,))
         _tulis_audit(
             conn, pengguna, "kelola_akses",
@@ -756,6 +807,10 @@ def list_audit(cari="", limit=300, pengguna=None):
     with koneksi() as conn:
         sql = "SELECT * FROM audit WHERE 1 = 1"
         params = []
+        if normalisasi_role(_ambil(pengguna, "role")) == ROLE_STAFF:
+            # Staff hanya melihat aktivitasnya sendiri; Ketua melihat penuh.
+            sql += " AND pengguna = ?"
+            params.append(_nama_pengguna(pengguna))
         if str(cari).strip():
             pola = f"%{str(cari).strip()}%"
             sql += (" AND (pengguna LIKE ? OR role LIKE ? OR aksi LIKE ?"
@@ -1184,9 +1239,10 @@ def hapus_peminjam(peminjam_id, pengguna=None):
 
 def ajukan_peminjaman(peminjam_id, tujuan, tanggal_pinjam, batas_kembali,
                       catatan, items, pengguna=None):
-    """Peminjam mengajukan; Admin/Petugas mencatat atas nama peminjam.
+    """Mencatat peminjaman langsung (tanpa tahap persetujuan).
 
-    Stok belum dipotong pada tahap ini; stok baru berkurang saat penyerahan.
+    Sesuai revisi alur: saat permintaan diterima dan stok tersedia, transaksi
+    langsung dicatat aktif. Stok berkurang saat transaksi dicatat/serah terima.
     """
     role = _role_pengguna(pengguna)
     if role == ROLE_PEMINJAM:
@@ -1197,7 +1253,7 @@ def ajukan_peminjaman(peminjam_id, tujuan, tanggal_pinjam, batas_kembali,
                 "Peminjam hanya dapat mengajukan untuk akunnya sendiri."
             )
         aksi_audit = "ajukan_peminjaman"
-        keterangan_audit = "Mengajukan peminjaman"
+        keterangan_audit = "Mengajukan/mencatat peminjaman"
     else:
         pastikan(pengguna, "catat_peminjaman")
         aksi_audit = "catat_peminjaman"
@@ -1225,22 +1281,25 @@ def ajukan_peminjaman(peminjam_id, tujuan, tanggal_pinjam, batas_kembali,
                     f"Tersedia {barang['jumlah_tersedia']} unit."
                 )
 
+        tanggal_serah = str(tanggal_pinjam)
         cursor = conn.execute(
             """INSERT INTO peminjaman
                (peminjam_id, tujuan, tanggal_pinjam, batas_kembali, petugas,
-                status, catatan, status_pengajuan)
-               VALUES (?, ?, ?, ?, ?, 'Menunggu', ?, 'Menunggu')""",
+                status, catatan, status_pengajuan, status_penyerahan,
+                tanggal_penyerahan, petugas_serah)
+               VALUES (?, ?, ?, ?, ?, 'Berjalan', ?, 'Disetujui', 'Diserahkan', ?, ?)""",
             (
                 peminjaman_id_aman(peminjam_id), str(tujuan).strip(),
                 tanggal_pinjam, batas_kembali, _nama_pengguna(pengguna),
-                str(catatan).strip(),
+                str(catatan).strip(), tanggal_serah, _nama_pengguna(pengguna),
             ),
         )
         peminjaman_id = cursor.lastrowid
 
         for barang_id, jumlah in items:
             barang = conn.execute(
-                "SELECT kondisi FROM barang WHERE id = ?", (barang_id,)
+                "SELECT nama, kondisi, jumlah_tersedia FROM barang WHERE id = ?",
+                (barang_id,),
             ).fetchone()
             conn.execute(
                 """INSERT INTO detail_peminjaman
@@ -1251,11 +1310,18 @@ def ajukan_peminjaman(peminjam_id, tujuan, tanggal_pinjam, batas_kembali,
                     barang["kondisi"] if barang else "",
                 ),
             )
+            # Stok berkurang otomatis saat transaksi dicatat/serah terima.
+            conn.execute(
+                """UPDATE barang SET jumlah_tersedia = jumlah_tersedia - ?
+                   WHERE id = ?""",
+                (int(jumlah), barang_id),
+            )
 
         _tulis_audit(
             conn, pengguna, aksi_audit,
-            f"{keterangan_audit} #{peminjaman_id}.",
-            {"peminjaman_id": peminjaman_id, "items": items},
+            f"{keterangan_audit} #{peminjaman_id} (langsung aktif, tanpa persetujuan).",
+            {"peminjaman_id": peminjaman_id, "items": items,
+             "status": "Berjalan", "status_pengajuan": "Disetujui"},
         )
         return peminjaman_id
 
@@ -1304,7 +1370,13 @@ def setujui_pengajuan(peminjaman_id, pengguna=None, setuju=True, catatan=""):
 
 
 def catat_penyerahan(peminjaman_id, pengguna=None, tanggal=None):
-    """Catat penyerahan barang; stok berkurang di tahap ini."""
+    """Catat penyerahan barang.
+
+    Alur revisi mencatat transaksi langsung: stok sudah berkurang dan status
+    penyerahan sudah ``Diserahkan`` saat transaksi dibuat. Fungsi ini tetap
+    dipakai untuk data lama yang masih menunggu penyerahan dan untuk
+    mengonfirmasi ulang penyerahan tanpa memotong stok dua kali.
+    """
     pastikan(pengguna, "catat_penyerahan")
     tanggal = tanggal or date.today().isoformat()
     with koneksi() as conn:
@@ -1313,29 +1385,35 @@ def catat_penyerahan(peminjaman_id, pengguna=None, tanggal=None):
         ).fetchone()
         if row is None:
             raise ValueError("Transaksi tidak ditemukan.")
-        if row["status_pengajuan"] != "Disetujui" or row["status"] != "Disetujui":
-            raise ValueError(
-                "Barang hanya dapat diserahkan setelah pengajuan disetujui."
-            )
-        detail = conn.execute(
-            """SELECT d.*, b.nama, b.jumlah_tersedia
-               FROM detail_peminjaman d
-               JOIN barang b ON b.id = d.barang_id
-               WHERE d.peminjaman_id = ?""",
-            (peminjaman_id,),
-        ).fetchall()
-        for d in detail:
-            if int(d["jumlah"]) > int(d["jumlah_tersedia"]):
+        if row["status"] in ("Selesai", "Ditolak"):
+            raise ValueError("Transaksi ini sudah selesai atau ditolak.")
+
+        sudah_diserahkan = row["status_penyerahan"] == "Diserahkan"
+        if not sudah_diserahkan:
+            if row["status_pengajuan"] != "Disetujui" or row["status"] != "Disetujui":
                 raise ValueError(
-                    f"Stok '{d['nama']}' tidak cukup untuk diserahkan. "
-                    f"Tersedia {d['jumlah_tersedia']} unit."
+                    "Barang hanya dapat diserahkan setelah pengajuan disetujui."
                 )
-        for d in detail:
-            conn.execute(
-                """UPDATE barang SET jumlah_tersedia = jumlah_tersedia - ?
-                   WHERE id = ?""",
-                (int(d["jumlah"]), d["barang_id"]),
-            )
+            detail = conn.execute(
+                """SELECT d.*, b.nama, b.jumlah_tersedia
+                   FROM detail_peminjaman d
+                   JOIN barang b ON b.id = d.barang_id
+                   WHERE d.peminjaman_id = ?""",
+                (peminjaman_id,),
+            ).fetchall()
+            for d in detail:
+                if int(d["jumlah"]) > int(d["jumlah_tersedia"]):
+                    raise ValueError(
+                        f"Stok '{d['nama']}' tidak cukup untuk diserahkan. "
+                        f"Tersedia {d['jumlah_tersedia']} unit."
+                    )
+            for d in detail:
+                conn.execute(
+                    """UPDATE barang SET jumlah_tersedia = jumlah_tersedia - ?
+                       WHERE id = ?""",
+                    (int(d["jumlah"]), d["barang_id"]),
+                )
+
         conn.execute(
             """UPDATE peminjaman SET status = 'Berjalan',
                    status_penyerahan = 'Diserahkan',
@@ -1344,10 +1422,11 @@ def catat_penyerahan(peminjaman_id, pengguna=None, tanggal=None):
         )
         _tulis_audit(
             conn, pengguna, "catat_penyerahan",
-            f"Menyerahkan barang untuk peminjaman #{peminjaman_id}.",
-            {"peminjaman_id": peminjaman_id, "tanggal": tanggal},
+            f"{'Mengonfirmasi' if sudah_diserahkan else 'Menyerahkan'} barang "
+            f"untuk peminjaman #{peminjaman_id} (stok tidak dipotong ulang).",
+            {"peminjaman_id": peminjaman_id, "tanggal": tanggal,
+             "stok_dipotong": not sudah_diserahkan},
         )
-
 
 def catat_keterlambatan(peminjaman_id, catatan, pengguna=None):
     pastikan(pengguna, "catat_keterlambatan")
@@ -2138,6 +2217,122 @@ def rentang_periode(periode="Bulanan"):
     else:
         mulai = date(akhir.year, akhir.month, 1)
     return mulai.isoformat(), akhir.isoformat()
+
+
+def kpi_utama(mulai=None, selesai=None):
+    """Empat KPI utama yang dipertahankan pada dokumen revisi.
+
+    Omzet hanya berasal dari penerimaan layanan/peminjaman; kompensasi
+    kerusakan/kehilangan ditampilkan terpisah. Laba bersih = omzet - beban
+    operasional inventaris (pembelian aset baru tidak otomatis jadi beban).
+    """
+    if mulai is None or selesai is None:
+        mulai, selesai = rentang_periode("Bulanan")
+
+    omzet_kategori = ("Layanan Peminjaman", "Peminjaman")
+    beban_kategori = (
+        "Perbaikan Barang", "Pembelian Komponen", "Perawatan Inventaris",
+        "Lainnya",
+    )
+    with koneksi() as conn:
+        omzet = conn.execute(
+            """SELECT COALESCE(SUM(jumlah), 0)
+               FROM kas
+               WHERE jenis = 'Masuk' AND kategori IN (?, ?)
+                 AND tanggal BETWEEN ? AND ?""",
+            (*omzet_kategori, mulai, selesai),
+        ).fetchone()[0]
+        beban = conn.execute(
+            """SELECT COALESCE(SUM(jumlah), 0)
+               FROM kas
+               WHERE jenis = 'Keluar' AND kategori IN (?, ?, ?, ?)
+                 AND tanggal BETWEEN ? AND ?""",
+            (*beban_kategori, mulai, selesai),
+        ).fetchone()[0]
+        kompensasi = conn.execute(
+            """SELECT COALESCE(SUM(jumlah), 0)
+               FROM kas
+               WHERE jenis = 'Masuk' AND kategori IN ('Kompensasi', 'Denda')
+                 AND tanggal BETWEEN ? AND ?""",
+            (mulai, selesai),
+        ).fetchone()[0]
+        aktif = conn.execute(
+            """SELECT COUNT(*) FROM peminjaman
+               WHERE status IN ('Berjalan', 'Sebagian', 'Terlambat')"""
+        ).fetchone()[0]
+        rugi = conn.execute(
+            """SELECT
+                   COALESCE(SUM(CASE
+                       WHEN k.jenis = 'Hilang'
+                       THEN COALESCE(NULLIF(b.harga_beli, 0),
+                                     k.nilai_kompensasi)
+                       ELSE COALESCE(NULLIF(k.estimasi_biaya, 0),
+                                     k.nilai_kompensasi)
+                   END), 0) AS total,
+                   COALESCE(SUM(CASE
+                       WHEN k.jenis <> 'Hilang'
+                       THEN COALESCE(NULLIF(k.estimasi_biaya, 0),
+                                     k.nilai_kompensasi)
+                       ELSE 0 END), 0) AS rusak,
+                   COALESCE(SUM(CASE
+                       WHEN k.jenis = 'Hilang'
+                       THEN COALESCE(NULLIF(b.harga_beli, 0),
+                                     k.nilai_kompensasi)
+                       ELSE 0 END), 0) AS hilang
+               FROM kerusakan k
+               JOIN barang b ON b.id = k.barang_id
+               WHERE k.tanggal BETWEEN ? AND ? AND k.status <> 'Ditolak'""",
+            (mulai, selesai),
+        ).fetchone()
+        omzet_rows = conn.execute(
+            """SELECT tanggal, kategori, jumlah, keterangan
+               FROM kas
+               WHERE jenis = 'Masuk' AND kategori IN (?, ?)
+                 AND tanggal BETWEEN ? AND ?
+               ORDER BY tanggal DESC, id DESC""",
+            (*omzet_kategori, mulai, selesai),
+        ).fetchall()
+        beban_rows = conn.execute(
+            """SELECT tanggal, kategori, jumlah, keterangan
+               FROM kas
+               WHERE jenis = 'Keluar' AND kategori IN (?, ?, ?, ?)
+                 AND tanggal BETWEEN ? AND ?
+               ORDER BY tanggal DESC, id DESC""",
+            (*beban_kategori, mulai, selesai),
+        ).fetchall()
+        rugi_rows = conn.execute(
+            """SELECT k.id, b.nama AS nama_barang, k.jenis, k.status,
+                      CASE
+                        WHEN k.jenis = 'Hilang'
+                        THEN COALESCE(NULLIF(b.harga_beli, 0),
+                                      k.nilai_kompensasi)
+                        ELSE COALESCE(NULLIF(k.estimasi_biaya, 0),
+                                      k.nilai_kompensasi)
+                      END AS nilai
+               FROM kerusakan k
+               JOIN barang b ON b.id = k.barang_id
+               WHERE k.tanggal BETWEEN ? AND ? AND k.status <> 'Ditolak'
+               ORDER BY k.tanggal DESC, k.id DESC""",
+            (mulai, selesai),
+        ).fetchall()
+
+    omzet = int(omzet or 0)
+    beban = int(beban or 0)
+    return {
+        "mulai": mulai,
+        "selesai": selesai,
+        "peminjaman_proses": int(aktif or 0),
+        "omzet": omzet,
+        "laba": omzet - beban,
+        "beban": beban,
+        "kompensasi": int(kompensasi or 0),
+        "kerugian": int(rugi["total"] or 0),
+        "kerugian_rusak": int(rugi["rusak"] or 0),
+        "kerugian_hilang": int(rugi["hilang"] or 0),
+        "rincian_omzet": omzet_rows,
+        "rincian_beban": beban_rows,
+        "rincian_kerugian": rugi_rows,
+    }
 
 
 def kpi_pemanfaatan_inventaris(mulai, selesai):
