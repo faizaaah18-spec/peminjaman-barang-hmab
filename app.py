@@ -1390,8 +1390,9 @@ def halaman_pengembalian():
                 )
                 flash(
                     f"Pengembalian dicatat. Status: {status}. "
-                    f"Kompensasi kerusakan/kehilangan {rupiah(total)} "
-                    "dan denda keterlambatan otomatis dicatat ke kas masuk."
+                    f"Laporan kompensasi kerusakan/kehilangan {rupiah(total)} "
+                    "dibuat; denda keterlambatan (bila ada) otomatis dicatat "
+                    "ke Uang Masuk Kas kategori Denda."
                 )
                 st.rerun()
             except (ValueError, PermissionError) as e:
@@ -1534,8 +1535,8 @@ def halaman_kompensasi():
     st.caption(
         "Nominal kerusakan dihitung otomatis dari data barang. Setiap "
         "kompensasi punya jangka waktu pembayaran dan status Lunas/Belum "
-        "Lunas. Pembayaran kompensasi dan denda keterlambatan otomatis masuk "
-        "ke Kas."
+        "Lunas. Denda keterlambatan otomatis masuk Kas saat pengembalian "
+        "diproses; pembayaran kompensasi masuk Kas saat dicatat."
     )
 
     tab_menunggu, tab_bayar, tab_denda, tab_semua = st.tabs(
@@ -1694,6 +1695,11 @@ def halaman_kompensasi():
         if not rows:
             st.info("Tidak ada denda keterlambatan yang perlu dibayar.")
         else:
+            st.caption(
+                "Denda di bawah ini **sudah otomatis tercatat sebagai Uang "
+                "Masuk** kategori `Denda` di menu Keuangan & Kas. Catat "
+                "pembayaran di sini untuk memperbarui status Lunas/Belum Lunas."
+            )
             hari_ini = date.today().isoformat()
             df = ke_dataframe(rows)
             df["Tanggal Pinjam"] = df["tanggal_pinjam"].map(tanggal_indo)
@@ -1737,6 +1743,7 @@ def halaman_kompensasi():
                 f"Jatuh tempo denda: "
                 f"**{tanggal_indo(data['jatuh_tempo_denda'])}** · "
                 f"Status: **{db.status_lunas_denda(data)}** · "
+                f"Sudah masuk Kas: **{rupiah(data['denda_terlambat'])}** · "
                 f"Sisa: **{rupiah(sisa)}**"
             )
             tanggal_denda = st.date_input(
@@ -1756,7 +1763,9 @@ def halaman_kompensasi():
                     )
                     flash(
                         f"Pembayaran denda {rupiah(jumlah_denda)} dicatat. "
-                        f"Sisa {rupiah(hasil['sisa'])}. Otomatis masuk ke Kas."
+                        f"Status: {'Lunas' if hasil['sisa'] <= 0 else 'Belum Lunas'}"
+                        f" · Sisa {rupiah(hasil['sisa'])}. Denda sudah tercatat "
+                        "di Kas Masuk kategori Denda."
                     )
                     st.rerun()
                 except (ValueError, PermissionError) as e:
@@ -1804,9 +1813,9 @@ def halaman_keuangan():
     user = pengguna()
     st.header("💰 Keuangan & Kas")
     st.caption(
-        "Catat semua uang masuk/keluar. Pembayaran kompensasi dan denda "
-        "keterlambatan otomatis masuk ke kas saat dibayarkan; pengeluaran "
-        "dicatat saat uang benar-benar keluar."
+        "Catat semua uang masuk/keluar. Denda keterlambatan otomatis masuk "
+        "sebagai Uang Masuk saat pengembalian diproses; kompensasi masuk saat "
+        "pembayaran dicatat; pengeluaran dicatat saat uang benar-benar keluar."
     )
 
     bulan = date.today().strftime("%Y-%m")
@@ -1815,6 +1824,11 @@ def halaman_keuangan():
     c1.metric("Uang Masuk Bulan Ini", rupiah(ring["masuk"]))
     c2.metric("Uang Keluar Bulan Ini", rupiah(ring["keluar"]))
     c3.metric("Selisih Bersih Kas", rupiah(ring["selisih"]))
+    st.caption(
+        f"Rincian Uang Masuk — Kompensasi: **{rupiah(ring['kompensasi'])}** · "
+        f"Denda keterlambatan: **{rupiah(ring['denda'])}** · Kategori lain: "
+        f"**{rupiah(max(ring['masuk'] - ring['kompensasi'] - ring['denda'], 0))}**."
+    )
 
     tabs = st.tabs(["➕ Catat Transaksi", "📋 Riwayat Kas", "📌 Aturan"])
 
@@ -1881,9 +1895,12 @@ def halaman_keuangan():
     with tabs[2]:
         st.markdown(
             """
-            **Kas masuk:** kompensasi kerusakan/kehilangan dan denda otomatis
-            dicatat saat pengembalian diproses atau kompensasi disetujui. Donasi
-            dan penerimaan inventaris lain dicatat melalui form kas.
+            **Kas masuk:** denda keterlambatan **otomatis** dicatat sebagai
+            kas masuk kategori `Denda` saat pengembalian diproses (termasuk
+            data lama yang belum tercatat). Pembayaran kompensasi kerusakan/
+            kehilangan dicatat sebagai kas masuk kategori `Kompensasi` saat
+            dibayarkan. Donasi dan penerimaan inventaris lain dicatat melalui
+            form kas.
 
             **Kas keluar:** biaya servis/perbaikan, pembelian barang pengganti,
             pembelian komponen, dan biaya perawatan inventaris.

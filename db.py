@@ -379,7 +379,8 @@ def init_db(admin_username=USERNAME_DEFAULT, admin_password=PASSWORD_DEFAULT):
                 barang_id INTEGER REFERENCES barang(id),
                 petugas TEXT NOT NULL DEFAULT '',
                 bukti TEXT NOT NULL DEFAULT '',
-                kerusakan_id INTEGER
+                kerusakan_id INTEGER,
+                peminjaman_id INTEGER REFERENCES peminjaman(id)
             );
 
             CREATE TABLE IF NOT EXISTS petugas (
@@ -448,6 +449,7 @@ def init_db(admin_username=USERNAME_DEFAULT, admin_password=PASSWORD_DEFAULT):
         tambah_kolom("kas", "petugas", "TEXT NOT NULL DEFAULT ''")
         tambah_kolom("kas", "bukti", "TEXT NOT NULL DEFAULT ''")
         tambah_kolom("kas", "kerusakan_id", "INTEGER")
+        tambah_kolom("kas", "peminjaman_id", "INTEGER")
         tambah_kolom("kerusakan", "tanggal_jatuh_tempo", "TEXT NOT NULL DEFAULT ''")
         tambah_kolom("peminjaman", "denda_dibayar", "INTEGER NOT NULL DEFAULT 0")
         tambah_kolom(
@@ -1117,6 +1119,27 @@ def reparasi_data_lama():
                WHERE COALESCE(denda_terlambat, 0) > 0
                  AND COALESCE(jatuh_tempo_denda, '') = ''"""
         )
+
+        # 4. Denda keterlambatan lama otomatis masuk kas masuk kategori Denda.
+        denda_rows = conn.execute(
+            """SELECT p.id, p.denda_terlambat,
+                      COALESCE(
+                          (SELECT MAX(d.tanggal_kembali)
+                           FROM detail_peminjaman d
+                           WHERE d.peminjaman_id = p.id
+                             AND COALESCE(d.tanggal_kembali, '') <> ''),
+                          p.batas_kembali, date('now')
+                      ) AS tanggal_kas,
+                      m.nama, m.nim
+               FROM peminjaman p
+               JOIN peminjam m ON m.id = p.peminjam_id
+               WHERE COALESCE(p.denda_terlambat, 0) > 0"""
+        ).fetchall()
+        for r in denda_rows:
+            _sinkron_kas_denda(
+                conn, r["id"], r["tanggal_kas"], r["denda_terlambat"],
+                r["nama"], r["nim"], "Otomatis - Sistem", perbarui=True,
+            )
     finally:
         dengan.__exit__(None, None, None)
 
@@ -1744,8 +1767,9 @@ def proses_pengembalian(peminjaman_id, tanggal_kembali, items, pengguna=None):
     """items: list dict {detail_id, jumlah, kondisi, tindak_lanjut, bukti}.
 
     Kerusakan/kehilangan dari pengembalian otomatis membuat laporan kerusakan
-    dengan nominal kompensasi dan jatuh tempo. Pembayaran kompensasi maupun
-    denda keterlambatan dicatat sebagai kas masuk saat dibayar.
+    dengan nominal kompensasi dan jatuh tempo. Denda keterlambatan otomatis
+    dicatat sebagai kas masuk kategori Denda. Pembayaran kompensasi dicatat
+    sebagai kas masuk saat dibayarkan.
     """
     pastikan(pengguna, "catat_pengembalian")
     with koneksi() as conn:
@@ -1895,6 +1919,16 @@ def proses_pengembalian(peminjaman_id, tanggal_kembali, items, pengguna=None):
                SET status = ?, denda_terlambat = ?, jatuh_tempo_denda = ?
                WHERE id = ?""",
             (status, denda_telat, jatuh_tempo_denda, peminjaman_id),
+        )
+        peminjam = conn.execute(
+            "SELECT nama, nim FROM peminjam WHERE id = ?",
+            (peminjaman["peminjam_id"],),
+        ).fetchone()
+        _sinkron_kas_denda(
+            conn, peminjaman_id, tanggal_kembali, denda_telat,
+            peminjam["nama"] if peminjam else "",
+            peminjam["nim"] if peminjam else "",
+            _nama_pengguna(pengguna), perbarui=True,
         )
         _tulis_audit(
             conn, pengguna, "catat_pengembalian",
@@ -2266,6 +2300,78 @@ def catat_pembayaran_kompensasi(kerusakan_id, tanggal, jumlah, bukti="",
         return status
 
 
+def _sinkron_kas_denda(conn, peminjaman_id, tanggal, jumlah, nama="", nim="",
+                       petugas="Sistem", perbarui=True):
+    """Pastikan denda keterlambatan tercatat di kas masuk kategori Denda.
+
+    Satu peminjaman memiliki satu baris kas denda otomatis. Baris denda versi
+    lama ditautkan lewat nomor transaksi pada keterangan agar tidak dobel.
+    Bila sudah ada baris denda lain (mis. pembayaran versi lama), baris
+    otomatis hanya mengisi kekurangannya sehingga total kas denda tetap
+    sesuai total denda transaksi.
+    """
+    peminjaman_id = int(peminjaman_id)
+    jumlah = int(jumlah or 0)
+
+    lama = conn.execute(
+        """SELECT id FROM kas
+           WHERE kategori = 'Denda' AND peminjaman_id IS NULL
+             AND keterangan LIKE ?""",
+        (f"%#{peminjaman_id} -%",),
+    ).fetchall()
+    for baris in lama:
+        conn.execute(
+            "UPDATE kas SET peminjaman_id = ? WHERE id = ?",
+            (peminjaman_id, baris["id"]),
+        )
+
+    otomatis = conn.execute(
+        """SELECT id, jumlah FROM kas
+           WHERE jenis = 'Masuk' AND kategori = 'Denda'
+             AND peminjaman_id = ?
+             AND keterangan LIKE 'Denda keterlambatan peminjaman #%'
+           ORDER BY id LIMIT 1""",
+        (peminjaman_id,),
+    ).fetchone()
+    lain = int(conn.execute(
+        """SELECT COALESCE(SUM(jumlah), 0) FROM kas
+           WHERE jenis = 'Masuk' AND kategori = 'Denda'
+             AND peminjaman_id = ? AND id <> ?""",
+        (peminjaman_id, otomatis["id"] if otomatis else -1),
+    ).fetchone()[0] or 0)
+    sisa = max(jumlah - lain, 0)
+
+    keterangan = f"Denda keterlambatan peminjaman #{peminjaman_id}"
+    if nama:
+        keterangan += f" - {nama}" + (f" ({nim})" if nim else "")
+
+    if sisa <= 0:
+        if otomatis is not None:
+            conn.execute("DELETE FROM kas WHERE id = ?", (otomatis["id"],))
+        return
+
+    if otomatis is None:
+        conn.execute(
+            """INSERT INTO kas
+               (tanggal, jenis, kategori, jumlah, keterangan, petugas,
+                peminjaman_id)
+               VALUES (?, 'Masuk', 'Denda', ?, ?, ?, ?)""",
+            (tanggal, sisa, keterangan, petugas, peminjaman_id),
+        )
+    elif perbarui:
+        if int(otomatis["jumlah"] or 0) != sisa or tanggal:
+            conn.execute(
+                """UPDATE kas SET tanggal = ?, jumlah = ?, keterangan = ?,
+                       petugas = ?
+                   WHERE id = ?""",
+                (tanggal, sisa, keterangan, petugas, otomatis["id"]),
+            )
+    elif int(otomatis["jumlah"] or 0) != sisa:
+        conn.execute(
+            "UPDATE kas SET jumlah = ?, keterangan = ? WHERE id = ?",
+            (sisa, keterangan, otomatis["id"]),
+        )
+
 
 def list_denda_terlambat(cari="", pengguna=None):
     if pengguna is not None and not (
@@ -2294,7 +2400,13 @@ def list_denda_terlambat(cari="", pengguna=None):
 
 
 def catat_pembayaran_denda(peminjaman_id, tanggal, jumlah, pengguna=None):
-    """Catat pembayaran denda keterlambatan sebagai kas masuk."""
+    """Catat pembayaran denda dan perbarui status Lunas/Belum Lunas.
+
+    Denda sudah otomatis tercatat sebagai kas masuk kategori Denda saat
+    pengembalian diproses, sehingga pembayaran di sini tidak menambah kas lagi
+    (mencegah pencatatan ganda). Data lama yang belum punya baris kas denda
+    akan dibuatkan otomatis.
+    """
     pastikan(pengguna, "kas_masuk")
     jumlah = int(jumlah)
     if jumlah <= 0:
@@ -2318,16 +2430,16 @@ def catat_pembayaran_denda(peminjaman_id, tanggal, jumlah, pengguna=None):
                 f"Jumlah pembayaran melebihi sisa denda ({sisa})."
             )
         dibayar = int(row["denda_dibayar"] or 0) + jumlah
-        conn.execute(
-            """INSERT INTO kas
-               (tanggal, jenis, kategori, jumlah, keterangan, petugas)
-               VALUES (?, 'Masuk', 'Denda', ?, ?, ?)""",
-            (
-                tanggal, jumlah,
-                f"Pembayaran denda keterlambatan #{row['id']} - "
-                f"{row['nama_peminjam']} ({row['nim']})",
-                _nama_pengguna(pengguna),
-            ),
+        tgl_kas = conn.execute(
+            """SELECT MAX(tanggal_kembali) FROM detail_peminjaman
+               WHERE peminjaman_id = ?
+                 AND COALESCE(tanggal_kembali, '') <> ''""",
+            (peminjaman_id,),
+        ).fetchone()[0] or tanggal
+        _sinkron_kas_denda(
+            conn, peminjaman_id, tgl_kas, total,
+            row["nama_peminjam"], row["nim"], _nama_pengguna(pengguna),
+            perbarui=False,
         )
         conn.execute(
             """UPDATE peminjaman
@@ -2339,7 +2451,8 @@ def catat_pembayaran_denda(peminjaman_id, tanggal, jumlah, pengguna=None):
             conn, pengguna, "kas_masuk",
             f"Mencatat pembayaran denda keterlambatan #{peminjaman_id} "
             f"sebesar Rp {jumlah:,}.",
-            {"peminjaman_id": peminjaman_id, "jumlah": jumlah, "dibayar": dibayar},
+            {"peminjaman_id": peminjaman_id, "jumlah": jumlah, "dibayar": dibayar,
+             "denda_di_kas": total},
         )
         return {"total": total, "dibayar": dibayar, "sisa": max(total - dibayar, 0)}
 
@@ -2427,23 +2540,30 @@ def list_kas(jenis=None, bulan=None, pengguna=None, mulai=None, selesai=None):
 def ringkasan_kas_bulan(bulan=None):
     bulan = bulan or date.today().strftime("%Y-%m")
     with koneksi() as conn:
-        row = conn.execute(
-            """SELECT
-                   COALESCE(SUM(CASE WHEN jenis = 'Masuk' THEN jumlah
-                                     ELSE 0 END), 0) AS masuk,
-                   COALESCE(SUM(CASE WHEN jenis = 'Keluar' THEN jumlah
-                                     ELSE 0 END), 0) AS keluar
-               FROM kas WHERE substr(tanggal, 1, 7) = ?""",
+        rows = conn.execute(
+            """SELECT jenis, kategori, COALESCE(SUM(jumlah), 0) AS jumlah
+               FROM kas WHERE substr(tanggal, 1, 7) = ?
+               GROUP BY jenis, kategori""",
             (bulan,),
-        ).fetchone()
-    masuk = int(row["masuk"])
-    keluar = int(row["keluar"])
+        ).fetchall()
+    rincian_masuk = {
+        r["kategori"]: int(r["jumlah"]) for r in rows if r["jenis"] == "Masuk"
+    }
+    rincian_keluar = {
+        r["kategori"]: int(r["jumlah"]) for r in rows if r["jenis"] == "Keluar"
+    }
+    masuk = sum(rincian_masuk.values())
+    keluar = sum(rincian_keluar.values())
     return {
         "bulan": bulan,
         "masuk": masuk,
         "keluar": keluar,
         "laba": masuk - keluar,
         "selisih": masuk - keluar,
+        "denda": rincian_masuk.get("Denda", 0),
+        "kompensasi": rincian_masuk.get("Kompensasi", 0),
+        "rincian_masuk": rincian_masuk,
+        "rincian_keluar": rincian_keluar,
     }
 
 

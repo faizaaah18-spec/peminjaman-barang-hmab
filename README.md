@@ -155,11 +155,16 @@ terisi setelah data tersedia.
   pembayaran (termasuk bertahap) otomatis tercatat sebagai kas masuk kategori
   `Kompensasi`, dan status pada detail transaksi ikut berubah menjadi
   `Selesai` saat lunas.
-- **Denda keterlambatan**: selain tampil di pengembalian, denda dapat dibayar
-  melalui tab **⏰ Denda Keterlambatan** di menu **💸 Kompensasi**. Pembayaran
-  denda otomatis masuk kas kategori `Denda` dan mengubah status menjadi
-  `Lunas`. Semua alur ini memakai data yang sama sehingga dashboard Ketua,
-  Kepala Inventaris, dan Staff Inventaris langsung terhubung.
+- **Denda keterlambatan**: denda **otomatis masuk Uang Masuk Kas** kategori
+  `Denda` begitu pengembalian diproses (tanggal sesuai tanggal pengembalian),
+  tanpa menunggu pembayaran. Tab **⏰ Denda Keterlambatan** di menu
+  **💸 Kompensasi** menampilkan jatuh tempo, status **Lunas/Belum Lunas**, dan
+  mencatat pembayaran; mencatat pembayaran hanya memperbarui status dan
+  **tidak menambah kas lagi** sehingga tidak terjadi pencatatan ganda. Data
+  lama yang sudah punya denda tetapi belum tercatat di kas otomatis diisi saat
+  aplikasi/`db.init_db()` dijalankan. Semua alur ini memakai data yang sama
+  sehingga dashboard Ketua, Kepala Inventaris, dan Staff Inventaris langsung
+  terhubung.
 - **Kas** dengan kategori penerimaan: `Layanan Peminjaman`,
   `Peminjaman`, `Kompensasi`, `Denda`, `Donasi`, `Lainnya`.
 - **Audit trail** hanya bisa ditambah dan dibaca, tidak memiliki fitur
@@ -192,8 +197,11 @@ denda = hari terlambat × Rp 5.000
 
 Tarif dapat diubah lewat konstanta `db.DENDA_TERLAMBAT_PER_HARI`. Denda dan
 kompensasi tampil sebagai **Total tagihan otomatis**, tersimpan pada detail
-pengembalian/laporan kerusakan, dan ikut laporan serta dashboard. Barang rusak
-atau hilang tidak dikembalikan ke stok tersedia.
+pengembalian/laporan kerusakan, dan ikut laporan serta dashboard. Denda
+keterlambatan langsung tercatat di **Keuangan & Kas** sebagai **Uang Masuk**
+kategori `Denda` (satu baris per transaksi; pengembalian bertahap memperbarui
+baris yang sama, bukan menduplikasi). Barang rusak atau hilang tidak
+dikembalikan ke stok tersedia.
 
 Alur tersambung antarhalaman:
 
@@ -204,12 +212,13 @@ Alur tersambung antarhalaman:
 3. Kompensasi yang disetujui muncul di tab **Siap Dibayar** dengan status
    **Belum Lunas**; setiap pembayaran dicatat sebagai kas masuk `Kompensasi`
    sampai status berubah menjadi **Lunas**.
-4. Denda keterlambatan dari pengembalian muncul di tab **Denda Keterlambatan**;
-   pembayarannya masuk kas kategori `Denda` dan mengubah status menjadi
-   **Lunas**.
+4. Denda keterlambatan dari pengembalian **otomatis masuk Uang Masuk Kas**
+   kategori `Denda` saat pengembalian diproses dan muncul di tab **Denda
+   Keterlambatan**; mencatat pembayaran di tab tersebut memperbarui status
+   menjadi **Lunas** tanpa menambah kas lagi.
 5. Semua perubahan langsung memengaruhi **Riwayat Transaksi**, **Keuangan &
-   Kas**, **Laporan**, serta dashboard Ketua, Kepala Inventaris, dan Staff
-   Inventaris.
+   Kas** (termasuk rincian Kompensasi dan Denda), **Laporan**, serta dashboard
+   Ketua, Kepala Inventaris, dan Staff Inventaris.
 
 Harga awal barang bawaan mengikuti tabel simulasi `Pemograman.docx` untuk
 Proyektor, Speaker, Mikrofon, Kabel HDMI, dan Tripod. Barang lain memakai
@@ -253,15 +262,17 @@ Aplikasi terbuka di `http://localhost:8501`.
 
 - membuat tabel/kolom baru bila belum ada tanpa menghapus data (termasuk
   `harga_perbaikan_maks`, `denda_terlambat`, `tanggal_jatuh_tempo`,
-  `denda_dibayar`, `tanggal_bayar_denda`, `jatuh_tempo_denda`, dan kolom
-  kompensasi);
+  `denda_dibayar`, `tanggal_bayar_denda`, `jatuh_tempo_denda`,
+  `kas.peminjaman_id`, dan kolom kompensasi);
 - menjaga data barang, peminjam, transaksi, dan akun yang sudah ada;
 - menambah akun contoh bila belum ada;
 - menghapus akun lama `ketua`, `bendahara`, dan `peminjam`;
 - memetakan role lama ke role revisi lewat `db.normalisasi_role()`;
 - menjalankan `db.reparasi_data_lama()` untuk mengisi kompensasi/denda pada
-  transaksi lama yang masih bernilai Rp 0 serta melengkapi jatuh tempo data
-  lama yang belum terisi.
+  transaksi lama yang masih bernilai Rp 0, melengkapi jatuh tempo data lama
+  yang belum terisi, serta memasukkan denda keterlambatan lama ke **kas masuk
+  kategori `Denda`** satu kali per transaksi (idempoten, tanpa dobel dengan
+  baris pembayaran versi lama).
 
 Transaksi lama berstatus `Menunggu`/`Disetujui` tetap tersimpan dan bisa
 dilihat lewat menu **🗂️ Riwayat Transaksi** (serta **📥 Pengajuan** bila
