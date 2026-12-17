@@ -22,7 +22,7 @@ Dashboard**:
 |---|---|---|
 | **Ketua/Admin HMAB** | Pengawasan penuh, ringkasan menyeluruh, keputusan akhir kompensasi, audit penuh. | `admin` |
 | **Kepala Inventaris** | Mengawasi transaksi & stok, memeriksa/menvalidasi kondisi, mengusulkan kompensasi dan tindak lanjut. | `koordinator` |
-| **Staff Inventaris** | Input operasional harian: barang, peminjam, transaksi, serah terima, pengembalian, stok, kondisi, bukti kas. | `petugas` |
+| **Staff Inventaris** | Input operasional harian: barang, peminjam, transaksi, serah terima, pengembalian, stok, kondisi, dan kas. | `petugas` |
 
 Fungsi `db.normalisasi_role()` tetap memetakan role lama ke role revisi agar
 data lama tidak rusak, tetapi akun lama `ketua`, `bendahara`, dan `peminjam`
@@ -63,14 +63,14 @@ atas nama peminjam yang bersangkutan.
 | 12 | Memperbarui status transaksi | ✓ pengawasan | ✓ | ✓ sesuai kejadian |
 | 13 | Memantau ketersediaan dan status barang | ✓ | ✓ | ✓ |
 | 14 | Memantau keterlambatan pengembalian | ✓ | ✓ | ✓ transaksi yang ditangani |
-| 15 | Melaporkan kerusakan/kehilangan | ✓ | ✓ | ✓ laporan awal & bukti |
+| 15 | Melaporkan kerusakan/kehilangan | ✓ | ✓ | ✓ laporan awal |
 | 16 | Memeriksa kondisi barang setelah kembali | ✓ pengawasan | ✓ pemeriksaan/validasi | ✓ pemeriksaan awal & dokumentasi |
 | 17 | Menentukan tindak lanjut kerusakan/kehilangan | ✓ keputusan akhir | ✓ memeriksa & mengusulkan | ✓ mencatat temuan; bukan keputusan |
-| 18 | Mengelola harga beli/harga penggantian | ✓ menyetujui kebijakan | ✓ memperbarui dengan bukti | ✓ input bukti; perlu validasi |
-| 19 | Mencatat estimasi/biaya perbaikan | ✓ pengawasan | ✓ memeriksa & memvalidasi | ✓ input estimasi/tagihan & bukti |
+| 18 | Mengelola harga beli/harga penggantian | ✓ menyetujui kebijakan | ✓ memperbarui data | ✓ input data; perlu validasi |
+| 19 | Mencatat estimasi/biaya perbaikan | ✓ pengawasan | ✓ memeriksa & memvalidasi | ✓ input estimasi/tagihan |
 | 20 | Menetapkan kompensasi/denda per barang | ✓ keputusan akhir | ✓ mengusulkan nominal | – |
-| 21 | Mencatat pembayaran kompensasi/uang masuk | ✓ pengawasan | ✓ memeriksa catatan | ✓ input pembayaran & bukti |
-| 22 | Mencatat pengeluaran pembelian/perbaikan/operasional | ✓ pengawasan | ✓ validasi sesuai penugasan | ✓ input pengeluaran & bukti |
+| 21 | Mencatat pembayaran kompensasi/uang masuk | ✓ pengawasan | ✓ memeriksa catatan | ✓ input pembayaran |
+| 22 | Mencatat pengeluaran pembelian/perbaikan/operasional | ✓ pengawasan | ✓ validasi sesuai penugasan | ✓ input pengeluaran |
 | 23 | Melihat riwayat transaksi | ✓ seluruh transaksi | ✓ transaksi inventaris | ✓ transaksi operasional yang diperlukan |
 | 24 | Melihat laporan inventaris dan peminjaman | ✓ | ✓ | ✓ laporan operasional |
 | 25 | Melihat laporan kas masuk dan kas keluar | ✓ | ✓ rincian terkait inventaris | ✓ transaksi yang ditangani |
@@ -120,9 +120,9 @@ seluruh card.
 | KPI | Dasar perhitungan | Ketua HMAB | Koordinator | Staff Inventaris |
 |---|---|---|---|---|
 | **Peminjaman dalam proses** | Transaksi yang sudah dicatat dan belum selesai dikembalikan pada tanggal dashboard. | Total dan ringkasan aktif. | Daftar transaksi, peminjam, barang, tanggal pinjam, jatuh tempo, keterlambatan. | Transaksi yang diinput/ditangani, jatuh tempo, status pengembalian. |
-| **Total omzet bulan ini** | Pendapatan operasional dari kategori **Layanan Peminjaman/Peminjaman** yang diterima pada bulan berjalan. Kompensasi ditampilkan terpisah. | Total omzet. | Rincian pendapatan layanan/peminjaman. | Input penerimaan & bukti; tanpa ringkasan menyeluruh. |
-| **Laba bersih bulan ini** | Omzet dikurangi beban terkait pada periode sama. Pembelian aset baru (`Pembelian Barang`) tidak otomatis jadi beban bulan itu. | Nilai laba bersih. | Rincian biaya perbaikan/pemeliharaan/operasional inventaris. | Input pengeluaran & bukti; tanpa ringkasan laba organisasi. |
-| **Kerugian barang rusak dan hilang** | Rusak: biaya perbaikan yang disetujui/nilai penurunan. Hilang/tidak dapat diperbaiki: nilai penggantian barang setara. Kompensasi yang diterima ditampilkan terpisah. | Total, tren, dan keputusan tindak lanjut. | Daftar barang, status, hasil pemeriksaan, estimasi biaya, usulan kompensasi. | Input laporan awal, bukti, kondisi, dan status barang. |
+| **Total omzet bulan ini** | Pendapatan operasional dari kategori **Layanan Peminjaman/Peminjaman** yang diterima pada bulan berjalan. Kompensasi ditampilkan terpisah. | Total omzet. | Rincian pendapatan layanan/peminjaman. | Input penerimaan; tanpa ringkasan menyeluruh. |
+| **Laba bersih bulan ini** | Omzet dikurangi beban terkait pada periode sama. Pembelian aset baru (`Pembelian Barang`) tidak otomatis jadi beban bulan itu. | Nilai laba bersih. | Rincian biaya perbaikan/pemeliharaan/operasional inventaris. | Input pengeluaran; tanpa ringkasan laba organisasi. |
+| **Kerugian barang rusak dan hilang** | Rusak: biaya perbaikan yang disetujui/nilai penurunan. Hilang/tidak dapat diperbaiki: nilai penggantian barang setara. Kompensasi yang diterima ditampilkan terpisah. | Total, tren, dan keputusan tindak lanjut. | Daftar barang, status, hasil pemeriksaan, estimasi biaya, usulan kompensasi. | Input laporan awal, kondisi, dan status barang. |
 
 Dashboard menyediakan card ringkasan **dan** rincian/drill-down sesuai hak
 akses. Jika HMAB belum menetapkan tarif peminjaman, aturan kompensasi, atau
@@ -146,10 +146,21 @@ terisi setelah data tersedia.
 - **Pengembalian dengan deteksi otomatis**: cukup mengetik `rusak ringan`,
   `rusak berat`, atau `hilang` pada kolom catatan. Kondisi, kompensasi, denda
   keterlambatan, dan total tagihan langsung muncul sebelum disimpan.
+- **Tanpa input bukti dokumentasi**: field bukti pada pengembalian, laporan
+  kerusakan, pembayaran, dan kas sudah dihilangkan dari antarmuka. Kolom
+  database tetap dipertahankan untuk data lama.
 - **Kompensasi otomatis** dari harga barang baru dan biaya perbaikan. Ketua
-  menyetujui/menolak nominal sebelum dibayar; pembayaran dicatat sebagai kas
-  masuk.
-- **Kas** dengan kategori penerimaan baru: `Layanan Peminjaman`,
+  menyetujui/menolak nominal sebelum dibayar. Setiap kompensasi memiliki
+  **jangka waktu pembayaran (jatuh tempo)** dan status **Lunas/Belum Lunas**;
+  pembayaran (termasuk bertahap) otomatis tercatat sebagai kas masuk kategori
+  `Kompensasi`, dan status pada detail transaksi ikut berubah menjadi
+  `Selesai` saat lunas.
+- **Denda keterlambatan**: selain tampil di pengembalian, denda dapat dibayar
+  melalui tab **⏰ Denda Keterlambatan** di menu **💸 Kompensasi**. Pembayaran
+  denda otomatis masuk kas kategori `Denda` dan mengubah status menjadi
+  `Lunas`. Semua alur ini memakai data yang sama sehingga dashboard Ketua,
+  Kepala Inventaris, dan Staff Inventaris langsung terhubung.
+- **Kas** dengan kategori penerimaan: `Layanan Peminjaman`,
   `Peminjaman`, `Kompensasi`, `Denda`, `Donasi`, `Lainnya`.
 - **Audit trail** hanya bisa ditambah dan dibaca, tidak memiliki fitur
   hapus/ubah.
@@ -183,6 +194,22 @@ Tarif dapat diubah lewat konstanta `db.DENDA_TERLAMBAT_PER_HARI`. Denda dan
 kompensasi tampil sebagai **Total tagihan otomatis**, tersimpan pada detail
 pengembalian/laporan kerusakan, dan ikut laporan serta dashboard. Barang rusak
 atau hilang tidak dikembalikan ke stok tersedia.
+
+Alur tersambung antarhalaman:
+
+1. **Pengembalian** dengan kerusakan/kehilangan otomatis membuat laporan di
+   menu **Kerusakan & Hilang** (nominal, keterangan, dan jatuh tempo terisi).
+2. Laporan tersebut muncul di menu **Kompensasi**; Ketua menyetujui nominal dan
+   dapat menentukan jangka waktu pembayaran (default 7 hari).
+3. Kompensasi yang disetujui muncul di tab **Siap Dibayar** dengan status
+   **Belum Lunas**; setiap pembayaran dicatat sebagai kas masuk `Kompensasi`
+   sampai status berubah menjadi **Lunas**.
+4. Denda keterlambatan dari pengembalian muncul di tab **Denda Keterlambatan**;
+   pembayarannya masuk kas kategori `Denda` dan mengubah status menjadi
+   **Lunas**.
+5. Semua perubahan langsung memengaruhi **Riwayat Transaksi**, **Keuangan &
+   Kas**, **Laporan**, serta dashboard Ketua, Kepala Inventaris, dan Staff
+   Inventaris.
 
 Harga awal barang bawaan mengikuti tabel simulasi `Pemograman.docx` untuk
 Proyektor, Speaker, Mikrofon, Kabel HDMI, dan Tripod. Barang lain memakai
@@ -225,13 +252,16 @@ Aplikasi terbuka di `http://localhost:8501`.
 `db.init_db()` berjalan otomatis saat aplikasi dimulai. Fungsi ini:
 
 - membuat tabel/kolom baru bila belum ada tanpa menghapus data (termasuk
-  `harga_perbaikan_maks`, `denda_terlambat`, dan kolom kompensasi);
+  `harga_perbaikan_maks`, `denda_terlambat`, `tanggal_jatuh_tempo`,
+  `denda_dibayar`, `tanggal_bayar_denda`, `jatuh_tempo_denda`, dan kolom
+  kompensasi);
 - menjaga data barang, peminjam, transaksi, dan akun yang sudah ada;
 - menambah akun contoh bila belum ada;
 - menghapus akun lama `ketua`, `bendahara`, dan `peminjam`;
 - memetakan role lama ke role revisi lewat `db.normalisasi_role()`;
 - menjalankan `db.reparasi_data_lama()` untuk mengisi kompensasi/denda pada
-  transaksi lama yang masih bernilai Rp 0.
+  transaksi lama yang masih bernilai Rp 0 serta melengkapi jatuh tempo data
+  lama yang belum terisi.
 
 Transaksi lama berstatus `Menunggu`/`Disetujui` tetap tersimpan dan bisa
 dilihat lewat menu **🗂️ Riwayat Transaksi** (serta **📥 Pengajuan** bila

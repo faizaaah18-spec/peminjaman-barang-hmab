@@ -408,7 +408,8 @@ def init_db(admin_username=USERNAME_DEFAULT, admin_password=PASSWORD_DEFAULT):
                 tanggal_persetujuan TEXT NOT NULL DEFAULT '',
                 dibayar INTEGER NOT NULL DEFAULT 0,
                 tanggal_bayar TEXT NOT NULL DEFAULT '',
-                petugas_bayar TEXT NOT NULL DEFAULT ''
+                petugas_bayar TEXT NOT NULL DEFAULT '',
+                tanggal_jatuh_tempo TEXT NOT NULL DEFAULT ''
             );
 
             CREATE TABLE IF NOT EXISTS audit (
@@ -447,6 +448,14 @@ def init_db(admin_username=USERNAME_DEFAULT, admin_password=PASSWORD_DEFAULT):
         tambah_kolom("kas", "petugas", "TEXT NOT NULL DEFAULT ''")
         tambah_kolom("kas", "bukti", "TEXT NOT NULL DEFAULT ''")
         tambah_kolom("kas", "kerusakan_id", "INTEGER")
+        tambah_kolom("kerusakan", "tanggal_jatuh_tempo", "TEXT NOT NULL DEFAULT ''")
+        tambah_kolom("peminjaman", "denda_dibayar", "INTEGER NOT NULL DEFAULT 0")
+        tambah_kolom(
+            "peminjaman", "tanggal_bayar_denda", "TEXT NOT NULL DEFAULT ''"
+        )
+        tambah_kolom(
+            "peminjaman", "jatuh_tempo_denda", "TEXT NOT NULL DEFAULT ''"
+        )
         tambah_kolom("petugas", "role", "TEXT NOT NULL DEFAULT 'Petugas'")
         tambah_kolom("petugas", "peminjam_id", "INTEGER")
         tambah_kolom(
@@ -1066,24 +1075,48 @@ def reparasi_data_lama():
                 "SELECT id FROM kerusakan WHERE detail_id = ?", (r["id"],)
             ).fetchone()
             if sudah is None:
+                tgl = r["tanggal_kembali"] or date.today().isoformat()
+                jatuh = (
+                    date.fromisoformat(tgl) + timedelta(days=7)
+                ).isoformat()
                 conn.execute(
                     """INSERT INTO kerusakan
                        (peminjaman_id, detail_id, peminjam_id, barang_id,
                         jenis, bukti, estimasi_biaya, nilai_kompensasi,
-                        status, keterangan, tanggal)
+                        status, keterangan, tanggal, tanggal_jatuh_tempo)
                        VALUES (?, ?, ?, ?, ?, '', ?, ?,
-                               'Menunggu Persetujuan', ?, ?)""",
+                               'Menunggu Persetujuan', ?, ?, ?)""",
                     (
                         r["peminjaman_id"], r["id"], r["peminjam_id"],
                         r["barang_id"], kondisi, rincian["kompensasi"],
-                        rincian["kompensasi"], tindak,
-                        r["tanggal_kembali"] or date.today().isoformat(),
+                        rincian["kompensasi"], tindak, tgl, jatuh,
                     ),
                 )
             conn.execute(
                 "UPDATE peminjaman SET denda_terlambat = ? WHERE id = ?",
                 (rincian["denda_terlambat"], r["peminjaman_id"]),
             )
+
+        # 3. Lengkapi jatuh tempo yang belum terisi pada data lama.
+        conn.execute(
+            """UPDATE kerusakan
+               SET tanggal_jatuh_tempo = date(tanggal, '+7 day')
+               WHERE COALESCE(tanggal_jatuh_tempo, '') = ''
+                 AND COALESCE(tanggal, '') <> ''
+                 AND status <> 'Ditolak'"""
+        )
+        conn.execute(
+            """UPDATE peminjaman
+               SET jatuh_tempo_denda = date(
+                   COALESCE(
+                       (SELECT MAX(d.tanggal_kembali) FROM detail_peminjaman d
+                        WHERE d.peminjaman_id = peminjaman.id
+                          AND COALESCE(d.tanggal_kembali, '') <> ''),
+                       batas_kembali, date('now')
+                   ), '+7 day')
+               WHERE COALESCE(denda_terlambat, 0) > 0
+                 AND COALESCE(jatuh_tempo_denda, '') = ''"""
+        )
     finally:
         dengan.__exit__(None, None, None)
 
@@ -1480,7 +1513,7 @@ def ajukan_peminjaman(peminjam_id, tujuan, tanggal_pinjam, batas_kembali,
             ).fetchone()
             if barang is None:
                 raise ValueError("Barang yang dipilih tidak ditemukan.")
-            if barang["status"] != "Tersedia":
+            if barang["status"] == "Hilang":
                 raise ValueError(
                     f"Barang '{barang['nama']}' sedang tidak tersedia."
                 )
@@ -1710,9 +1743,9 @@ def ajukan_pengembalian(peminjaman_id, catatan="", pengguna=None):
 def proses_pengembalian(peminjaman_id, tanggal_kembali, items, pengguna=None):
     """items: list dict {detail_id, jumlah, kondisi, tindak_lanjut, bukti}.
 
-    Denda/kompensasi tidak langsung dicatat sebagai kas masuk. Laporan
-    kerusakan dibuat dengan status "Menunggu Persetujuan" dan baru menjadi
-    kas masuk setelah Admin menyetujui serta mencatat pembayaran.
+    Kerusakan/kehilangan dari pengembalian otomatis membuat laporan kerusakan
+    dengan nominal kompensasi dan jatuh tempo. Pembayaran kompensasi maupun
+    denda keterlambatan dicatat sebagai kas masuk saat dibayar.
     """
     pastikan(pengguna, "catat_pengembalian")
     with koneksi() as conn:
@@ -1790,18 +1823,22 @@ def proses_pengembalian(peminjaman_id, tanggal_kembali, items, pengguna=None):
                 )
 
             if kondisi != "Baik":
+                jatuh_tempo = (
+                    datetime.strptime(tanggal_kembali, "%Y-%m-%d").date()
+                    + timedelta(days=7)
+                ).isoformat()
                 conn.execute(
                     """INSERT INTO kerusakan
                        (peminjaman_id, detail_id, peminjam_id, barang_id,
                         jenis, bukti, estimasi_biaya, nilai_kompensasi,
-                        status, keterangan, tanggal)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?,
-                               'Menunggu Persetujuan', ?, ?)""",
+                        status, keterangan, tanggal, tanggal_jatuh_tempo)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Menunggu Persetujuan',
+                               ?, ?, ?)""",
                     (
                         peminjaman_id, detail["id"],
                         peminjaman["peminjam_id"], detail["barang_id"],
                         kondisi, bukti, kompensasi, kompensasi,
-                        tindak_lanjut, tanggal_kembali,
+                        tindak_lanjut, tanggal_kembali, jatuh_tempo,
                     ),
                 )
 
@@ -1846,10 +1883,18 @@ def proses_pengembalian(peminjaman_id, tanggal_kembali, items, pengguna=None):
         denda_telat = hitung_denda_terlambat(
             peminjaman["batas_kembali"], tanggal_kembali
         )["total_denda"]
+        jatuh_tempo_denda = ""
+        if denda_telat > 0:
+            jatuh_tempo_denda = (
+                datetime.strptime(tanggal_kembali, "%Y-%m-%d").date()
+                + timedelta(days=7)
+            ).isoformat()
 
         conn.execute(
-            "UPDATE peminjaman SET status = ?, denda_terlambat = ? WHERE id = ?",
-            (status, denda_telat, peminjaman_id),
+            """UPDATE peminjaman
+               SET status = ?, denda_terlambat = ?, jatuh_tempo_denda = ?
+               WHERE id = ?""",
+            (status, denda_telat, jatuh_tempo_denda, peminjaman_id),
         )
         _tulis_audit(
             conn, pengguna, "catat_pengembalian",
@@ -1875,7 +1920,8 @@ def list_peminjaman(status=None, cari="", pengguna=None, peminjam_id=None):
                    p.status_pengajuan, p.status_penyerahan,
                    p.tanggal_penyerahan, p.petugas_serah,
                    p.catatan_keterlambatan, p.tanggal_keterlambatan,
-                   p.denda_terlambat,
+                   p.denda_terlambat, p.denda_dibayar, p.tanggal_bayar_denda,
+                   p.jatuh_tempo_denda,
                    p.permintaan_kembali, p.tanggal_permintaan_kembali,
                    p.catatan_permintaan_kembali,
                    m.nama, m.nim, m.kelas, m.kontak,
@@ -2026,16 +2072,18 @@ def lapor_kerusakan(peminjaman_id, detail_id, jenis, keterangan="", bukti="",
                 detail["harga_perbaikan_maks"],
             )
         )
+        jatuh_tempo = (date.today() + timedelta(days=7)).isoformat()
         cursor = conn.execute(
             """INSERT INTO kerusakan
                (peminjaman_id, detail_id, peminjam_id, barang_id, jenis,
                 bukti, estimasi_biaya, nilai_kompensasi, status, keterangan,
-                tanggal)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Menunggu Persetujuan', ?, ?)""",
+                tanggal, tanggal_jatuh_tempo)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Menunggu Persetujuan', ?, ?, ?)""",
             (
                 peminjaman_id, detail_id, peminjaman["peminjam_id"],
                 detail["barang_id"], jenis, str(bukti).strip(), estimasi,
                 estimasi, str(keterangan).strip(), date.today().isoformat(),
+                jatuh_tempo,
             ),
         )
         _tulis_audit(
@@ -2081,7 +2129,7 @@ def list_kerusakan(status=None, cari="", pengguna=None, peminjam_id=None):
 
 
 def setujui_kompensasi(kerusakan_id, nilai_kompensasi, pengguna=None,
-                       catatan="", setuju=True):
+                       catatan="", setuju=True, jatuh_tempo=""):
     """Admin menentukan nilai final dan menyetujui/menolak kompensasi."""
     pastikan(pengguna, "kelola_kompensasi")
     nilai = int(nilai_kompensasi)
@@ -2089,22 +2137,45 @@ def setujui_kompensasi(kerusakan_id, nilai_kompensasi, pengguna=None,
         raise ValueError("Nilai kompensasi tidak boleh negatif.")
     with koneksi() as conn:
         row = conn.execute(
-            "SELECT * FROM kerusakan WHERE id = ?", (kerusakan_id,)
+            """SELECT k.*, m.nama AS peminjam, b.nama AS barang
+               FROM kerusakan k
+               JOIN peminjam m ON m.id = k.peminjam_id
+               JOIN barang b ON b.id = k.barang_id
+               WHERE k.id = ?""",
+            (kerusakan_id,),
         ).fetchone()
         if row is None:
             raise ValueError("Laporan kerusakan tidak ditemukan.")
+        if row["status"] != "Menunggu Persetujuan":
+            raise ValueError("Laporan ini sudah diproses.")
         status = "Disetujui" if setuju else "Ditolak"
+        tanggal_proses = date.today().isoformat()
+        jatuh = str(jatuh_tempo).strip() or row["tanggal_jatuh_tempo"] or (
+            date.today() + timedelta(days=7)
+        ).isoformat()
         conn.execute(
             """UPDATE kerusakan SET nilai_kompensasi = ?, status = ?,
                    disetujui_oleh = ?, tanggal_persetujuan = ?,
+                   tanggal_jatuh_tempo = ?,
                    keterangan = CASE WHEN ? = '' THEN keterangan ELSE ? END
                WHERE id = ?""",
             (
                 nilai, status, _nama_pengguna(pengguna),
-                date.today().isoformat(), str(catatan).strip(),
+                tanggal_proses, jatuh,
+                str(catatan).strip(),
                 str(catatan).strip(), kerusakan_id,
             ),
         )
+        if row["detail_id"]:
+            conn.execute(
+                """UPDATE detail_peminjaman SET status_penyelesaian = ?
+                   WHERE id = ?""",
+                (
+                    "Menunggu Pembayaran" if setuju and nilai > 0
+                    else ("Ditolak" if not setuju else "Selesai"),
+                    row["detail_id"],
+                ),
+            )
         _tulis_audit(
             conn, pengguna, "kelola_kompensasi",
             f"{status} kompensasi kerusakan #{kerusakan_id} "
@@ -2112,6 +2183,14 @@ def setujui_kompensasi(kerusakan_id, nilai_kompensasi, pengguna=None,
             {"kerusakan_id": kerusakan_id, "nilai": nilai,
              "status": status, "catatan": str(catatan).strip()},
         )
+
+
+def status_lunas_kerusakan(row):
+    nilai = int(row["nilai_kompensasi"] or 0)
+    dibayar = int(row["dibayar"] or 0)
+    if nilai <= 0:
+        return "Tidak Ada Tagihan"
+    return "Lunas" if dibayar >= nilai else "Belum Lunas"
 
 
 def catat_pembayaran_kompensasi(kerusakan_id, tanggal, jumlah, bukti="",
@@ -2137,6 +2216,11 @@ def catat_pembayaran_kompensasi(kerusakan_id, tanggal, jumlah, bukti="",
                 "Kompensasi harus disetujui Admin sebelum pembayaran dicatat."
             )
 
+        sisa = max(int(row["nilai_kompensasi"] or 0) - int(row["dibayar"] or 0), 0)
+        if jumlah > sisa:
+            raise ValueError(
+                f"Jumlah pembayaran melebihi sisa kompensasi ({sisa})."
+            )
         dibayar = int(row["dibayar"]) + jumlah
         status = (
             "Selesai" if dibayar >= int(row["nilai_kompensasi"])
@@ -2150,7 +2234,7 @@ def catat_pembayaran_kompensasi(kerusakan_id, tanggal, jumlah, bukti="",
             (
                 tanggal, jumlah,
                 f"Pembayaran kompensasi {row['jenis']} {row['barang']} "
-                f"({row['peminjam']}) · Laporan #{kerusakan_id}",
+                f"({row['peminjam']}) - Laporan #{kerusakan_id}",
                 row["barang_id"], _nama_pengguna(pengguna),
                 str(bukti).strip(), kerusakan_id,
             ),
@@ -2164,6 +2248,14 @@ def catat_pembayaran_kompensasi(kerusakan_id, tanggal, jumlah, bukti="",
                 kerusakan_id,
             ),
         )
+        if row["detail_id"]:
+            conn.execute(
+                """UPDATE detail_peminjaman
+                   SET status_penyelesaian = ?
+                   WHERE id = ?""",
+                ("Selesai" if status == "Selesai" else "Menunggu Pembayaran",
+                 row["detail_id"]),
+            )
         _tulis_audit(
             conn, pengguna, "kas_masuk",
             f"Mencatat pembayaran kompensasi #{kerusakan_id} sebesar "
@@ -2173,6 +2265,91 @@ def catat_pembayaran_kompensasi(kerusakan_id, tanggal, jumlah, bukti="",
         )
         return status
 
+
+
+def list_denda_terlambat(cari="", pengguna=None):
+    if pengguna is not None and not (
+        bisa(pengguna, "lihat_laporan")
+        or bisa(pengguna, "kas_masuk")
+        or bisa(pengguna, "kas_keluar")
+        or bisa(pengguna, "lihat_riwayat")
+    ):
+        raise PermissionError("Anda tidak berhak melihat data denda.")
+    pola = f"%{str(cari).strip()}%" if str(cari).strip() else "%"
+    with koneksi() as conn:
+        return conn.execute(
+            """SELECT p.id, p.peminjam_id, p.tanggal_pinjam, p.batas_kembali,
+                      p.status, p.denda_terlambat,
+                      COALESCE(p.denda_dibayar, 0) AS denda_dibayar,
+                      COALESCE(p.tanggal_bayar_denda, '') AS tanggal_bayar_denda,
+                      COALESCE(p.jatuh_tempo_denda, '') AS jatuh_tempo_denda,
+                      m.nama AS nama_peminjam, m.nim
+               FROM peminjaman p
+               JOIN peminjam m ON m.id = p.peminjam_id
+               WHERE COALESCE(p.denda_terlambat, 0) > 0
+                 AND (m.nama LIKE ? OR m.nim LIKE ? OR CAST(p.id AS TEXT) LIKE ?)
+               ORDER BY p.id DESC""",
+            (pola, pola, pola),
+        ).fetchall()
+
+
+def catat_pembayaran_denda(peminjaman_id, tanggal, jumlah, pengguna=None):
+    """Catat pembayaran denda keterlambatan sebagai kas masuk."""
+    pastikan(pengguna, "kas_masuk")
+    jumlah = int(jumlah)
+    if jumlah <= 0:
+        raise ValueError("Jumlah pembayaran harus lebih dari 0.")
+    with koneksi() as conn:
+        row = conn.execute(
+            """SELECT p.*, m.nama AS nama_peminjam, m.nim
+               FROM peminjaman p
+               JOIN peminjam m ON m.id = p.peminjam_id
+               WHERE p.id = ?""",
+            (peminjaman_id,),
+        ).fetchone()
+        if row is None:
+            raise ValueError("Transaksi tidak ditemukan.")
+        total = int(row["denda_terlambat"] or 0)
+        if total <= 0:
+            raise ValueError("Transaksi ini tidak memiliki denda keterlambatan.")
+        sisa = max(total - int(row["denda_dibayar"] or 0), 0)
+        if jumlah > sisa:
+            raise ValueError(
+                f"Jumlah pembayaran melebihi sisa denda ({sisa})."
+            )
+        dibayar = int(row["denda_dibayar"] or 0) + jumlah
+        conn.execute(
+            """INSERT INTO kas
+               (tanggal, jenis, kategori, jumlah, keterangan, petugas)
+               VALUES (?, 'Masuk', 'Denda', ?, ?, ?)""",
+            (
+                tanggal, jumlah,
+                f"Pembayaran denda keterlambatan #{row['id']} - "
+                f"{row['nama_peminjam']} ({row['nim']})",
+                _nama_pengguna(pengguna),
+            ),
+        )
+        conn.execute(
+            """UPDATE peminjaman
+               SET denda_dibayar = ?, tanggal_bayar_denda = ?
+               WHERE id = ?""",
+            (dibayar, tanggal, peminjaman_id),
+        )
+        _tulis_audit(
+            conn, pengguna, "kas_masuk",
+            f"Mencatat pembayaran denda keterlambatan #{peminjaman_id} "
+            f"sebesar Rp {jumlah:,}.",
+            {"peminjaman_id": peminjaman_id, "jumlah": jumlah, "dibayar": dibayar},
+        )
+        return {"total": total, "dibayar": dibayar, "sisa": max(total - dibayar, 0)}
+
+
+def status_lunas_denda(row):
+    total = int(row["denda_terlambat"] or 0)
+    dibayar = int(row["denda_dibayar"] or 0)
+    if total <= 0:
+        return "Tidak Ada Denda"
+    return "Lunas" if dibayar >= total else "Belum Lunas"
 
 def detail_kerusakan(kerusakan_id):
     with koneksi() as conn:
@@ -2308,7 +2485,7 @@ def kerugian_barang():
                    SUM(CASE WHEN jenis = 'Rusak Tidak Dapat Diperbaiki'
                             THEN 1 ELSE 0 END) AS jml_tidak_dapat
                FROM kerusakan
-               WHERE status <> 'Ditolak'""",
+               WHERE status <> 'Ditolak' AND jenis <> 'Terlambat'""",
         ).fetchone()
     return {
         "total": int(row["total"]),
@@ -2504,7 +2681,8 @@ def kpi_utama(mulai=None, selesai=None):
                        ELSE 0 END), 0) AS hilang
                FROM kerusakan k
                JOIN barang b ON b.id = k.barang_id
-               WHERE k.tanggal BETWEEN ? AND ? AND k.status <> 'Ditolak'""",
+                             WHERE k.tanggal BETWEEN ? AND ? AND k.status <> 'Ditolak'
+                                 AND k.jenis <> 'Terlambat'""",
             (mulai, selesai),
         ).fetchone()
         omzet_rows = conn.execute(
@@ -2621,7 +2799,8 @@ def kpi_kerusakan_kehilangan(mulai, selesai):
                       COALESCE(SUM(CASE WHEN jenis <> 'Hilang'
                                         THEN 1 ELSE 0 END), 0) AS rusak
                FROM kerusakan
-               WHERE tanggal BETWEEN ? AND ? AND status <> 'Ditolak'""",
+                             WHERE tanggal BETWEEN ? AND ? AND status <> 'Ditolak'
+                                 AND jenis <> 'Terlambat'""",
             (mulai, selesai),
         ).fetchone()
         total_unit = conn.execute(
@@ -2810,7 +2989,7 @@ def laporan_kerusakan(mulai=None, selesai=None):
         FROM kerusakan k
         JOIN peminjam m ON m.id = k.peminjam_id
         JOIN barang b ON b.id = k.barang_id
-        WHERE 1 = 1
+        WHERE k.jenis <> 'Terlambat'
     """
     params = []
     if mulai:

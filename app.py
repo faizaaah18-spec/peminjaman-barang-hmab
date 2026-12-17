@@ -272,6 +272,22 @@ def dashboard_staff(user):
     tabel_transaksi(aktif[:10])
     if telat:
         st.warning(f"Ada {len(telat)} transaksi terlambat. Cek menu Pengembalian/Kerusakan.")
+    st.subheader("Kerusakan & Kehilangan Terbaru")
+    kasus = [
+        row for row in db.list_kerusakan(pengguna=user)
+        if row["jenis"] != "Terlambat" and row["status"] != "Ditolak"
+    ]
+    if not kasus:
+        st.caption("Belum ada laporan kerusakan atau kehilangan.")
+    else:
+        df_kasus = ke_dataframe(kasus[:10]).rename(columns={
+            "id": "ID", "tanggal": "Tanggal", "peminjam": "Peminjam",
+            "barang": "Barang", "jenis": "Jenis", "status": "Status",
+        })
+        st.dataframe(
+            df_kasus[["ID", "Tanggal", "Peminjam", "Barang", "Jenis", "Status"]],
+            hide_index=True,
+        )
     st.caption("Catatan: ringkasan keuangan menyeluruh (omzet/laba organisasi) hanya untuk Ketua/Koordinator sesuai kewenangan.")
 
 
@@ -424,7 +440,7 @@ def dashboard_ketua(user):
     with st.expander("🔎 Rincian Kerugian Barang"):
         _tabel_kerugian_ringkas(utama["rincian_kerugian"])
     st.caption(
-        f"Kompensasi diterima pada periode ini: "
+        f"Kompensasi dan denda diterima pada periode ini: "
         f"**{rupiah(utama['kompensasi'])}** (tidak digabung ke omzet)."
     )
 
@@ -510,7 +526,7 @@ def dashboard_koordinator(user):
     with st.expander("🔎 Rincian Kerugian & Usulan"):
         _tabel_kerugian_ringkas(utama["rincian_kerugian"])
     st.caption(
-        f"Kompensasi diterima: **{rupiah(utama['kompensasi'])}** "
+        f"Kompensasi dan denda diterima: **{rupiah(utama['kompensasi'])}** "
         "(kategori penerimaan terpisah dari omzet)."
     )
 
@@ -618,7 +634,7 @@ def dashboard_bendahara(user):
     k1.caption("Penerimaan pada periode ini")
     k2.metric("Total Kas Keluar", rupiah(kas["keluar"]))
     k2.caption("Pengeluaran pada periode ini")
-    k3.metric("Kompensasi Belum Dibayar", rupiah(komp["sisa"]))
+    k3.metric("Denda/Kompensasi Belum Dibayar", rupiah(komp["sisa"]))
     k3.caption(f"{komp['jumlah']} kasus masih memiliki sisa")
     k4.metric("Ringkasan Saldo Kas", rupiah(kas["saldo"]))
     k4.caption("Kas masuk - kas keluar")
@@ -973,7 +989,7 @@ def halaman_ajukan():
     izin = "catat_peminjaman" if mencatat else "ajukan_peminjaman"
     if not boleh(izin):
         return
-    st.header("📝 Catat Peminjaman" if mencatat else "📝 Ajukan Peminjaman")
+    st.header("📝 Ajukan Peminjaman" if mencatat else "📝 Ajukan Peminjaman")
     if mencatat:
         st.caption(
             "Catat peminjaman langsung saat permintaan diterima. Sistem "
@@ -1206,7 +1222,7 @@ def halaman_pengembalian():
         return
     user = pengguna()
     st.header("📤 Pengembalian Barang")
-    st.caption("Catat jumlah, kondisi, dan bukti barang setelah digunakan.")
+    st.caption("Catat jumlah, kondisi, dan tindak lanjut barang setelah digunakan.")
 
     loans = db.list_peminjaman_aktif(pengguna=user)
     if not loans:
@@ -1307,12 +1323,6 @@ def halaman_pengembalian():
             st.caption(
                 f"✅ Kondisi terdeteksi otomatis dari catatan: **{terdeteksi}**"
             )
-        c3, c4 = st.columns(2)
-        bukti = c3.text_input(
-            "Bukti dokumentasi (opsional)",
-            placeholder="Nama file / tautan foto",
-            key=f'kembali_bukti_{d["id"]}',
-        )
         rincian = db.rincian_tagihan(
             kondisi, d["harga_beli"], d["harga_perbaikan"],
             max(int(qty), 1), loan["batas_kembali"],
@@ -1320,7 +1330,7 @@ def halaman_pengembalian():
             nilai_baris(d, "harga_perbaikan_maks"),
         )
         auto = db.ringkasan_otomatis(rincian)
-        c4.metric("Total tagihan otomatis", rupiah(rincian["total"]))
+        st.metric("Total tagihan otomatis", rupiah(rincian["total"]))
         st.text_area(
             "Ringkasan otomatis (tersimpan di tindak lanjut)",
             value=auto, disabled=True, height=80,
@@ -1331,7 +1341,6 @@ def halaman_pengembalian():
         )
         hasil[d["id"]] = {
             "jumlah": qty, "kondisi": kondisi, "tindak_lanjut": tindak_lanjut,
-            "bukti": bukti,
             "nilai_kompensasi": int(rincian["kompensasi"]),
         }
 
@@ -1365,7 +1374,6 @@ def halaman_pengembalian():
                         "detail_id": detail_id, "jumlah": data["jumlah"],
                         "kondisi": data["kondisi"],
                         "tindak_lanjut": data["tindak_lanjut"],
-                        "bukti": data["bukti"],
                         "nilai_kompensasi": data["nilai_kompensasi"],
                     }
                     for detail_id, data in hasil.items()
@@ -1375,14 +1383,15 @@ def halaman_pengembalian():
                 )
                 for key in list(st.session_state.keys()):
                     if key.startswith(("kembali_qty_", "kembali_kondisi_",
-                                       "kembali_tindak_", "kembali_bukti_")):
+                                       "kembali_tindak_")):
                         del st.session_state[key]
                 total = sum(
                     data["nilai_kompensasi"] for data in hasil.values()
                 )
                 flash(
                     f"Pengembalian dicatat. Status: {status}. "
-                    f"Estimasi kompensasi: {rupiah(total)} (menunggu persetujuan Admin)."
+                    f"Kompensasi kerusakan/kehilangan {rupiah(total)} "
+                    "dan denda keterlambatan otomatis dicatat ke kas masuk."
                 )
                 st.rerun()
             except (ValueError, PermissionError) as e:
@@ -1400,8 +1409,8 @@ def halaman_kerusakan():
     user = pengguna()
     st.header("🛠️ Kerusakan & Kehilangan")
     st.caption(
-        "Laporkan kerusakan/kehilangan barang. Nilai kompensasi final "
-        "ditentukan dan disetujui Admin/Pengurus."
+        "Kerusakan dari pengembalian langsung tercatat. Laporan manual "
+        "diproses Admin/Pengurus; kompensasi yang disetujui otomatis masuk kas."
     )
 
     tab_lapor, tab_daftar = st.tabs(["➕ Laporkan", "📋 Daftar Laporan"])
@@ -1456,14 +1465,12 @@ def halaman_kerusakan():
                     f"Dihitung otomatis dari data barang **{d['kode']} — "
                     f"{d['nama']}** · dasar: {db.dasar_kompensasi(jenis)} · "
                     f"harga baru {rupiah(d['harga_beli'])} · biaya perbaikan "
-                    f"{rupiah(d['harga_perbaikan'])} · {qty} unit. "
-                    "Nominal ini tersimpan otomatis, tidak perlu diisi manual."
+                    f"{rupiah(d['harga_perbaikan'])}–"
+                    f"{rupiah(d['harga_perbaikan_maks'])}. Nominal tidak "
+                    "perlu diisi manual."
                 )
                 keterangan = st.text_area(
                     "Keterangan kerusakan / kehilangan *", key="lapor_ket"
-                )
-                bukti = st.text_input(
-                    "Bukti dokumentasi (opsional)", key="lapor_bukti"
                 )
                 if st.button("Kirim Laporan", type="primary", key="kirim_laporan"):
                     if not keterangan.strip():
@@ -1472,7 +1479,7 @@ def halaman_kerusakan():
                         try:
                             db.lapor_kerusakan(
                                 pilihan, detail_id, jenis,
-                                keterangan=keterangan, bukti=bukti,
+                                keterangan=keterangan,
                                 estimasi_biaya=kompensasi, pengguna=user,
                             )
                             flash("Laporan kerusakan berhasil dicatat.")
@@ -1482,25 +1489,34 @@ def halaman_kerusakan():
 
     with tab_daftar:
         cari = st.text_input("Cari laporan", key="cari_kerusakan")
-        rows = db.list_kerusakan(cari=cari, pengguna=user)
+        rows = [
+            row for row in db.list_kerusakan(cari=cari, pengguna=user)
+            if row["jenis"] != "Terlambat"
+        ]
         if not rows:
             st.info("Belum ada laporan kerusakan.")
         else:
             df = ke_dataframe(rows)
             df["Tanggal"] = df["tanggal"].map(tanggal_indo)
+            if "tanggal_jatuh_tempo" in df.columns:
+                df["Jatuh Tempo"] = df["tanggal_jatuh_tempo"].map(tanggal_indo)
+            else:
+                df["Jatuh Tempo"] = "-"
             df["Estimasi"] = df["estimasi_biaya"].map(rupiah)
             df["Kompensasi"] = df["nilai_kompensasi"].map(rupiah)
             df["Dibayar"] = df["dibayar"].map(rupiah)
+            df["Status Pembayaran"] = df.apply(
+                lambda r: db.status_lunas_kerusakan(r), axis=1
+            )
             df = df.rename(columns={
                 "id": "ID", "peminjam": "Peminjam", "nim": "NIM",
                 "kode": "Kode", "barang": "Barang", "jenis": "Jenis",
-                "bukti": "Bukti", "status": "Status",
-                "keterangan": "Keterangan",
+                "status": "Status", "keterangan": "Keterangan",
                 "disetujui_oleh": "Disetujui Oleh",
             })
-            kolom = ["ID", "Tanggal", "Peminjam", "NIM", "Kode", "Barang",
-                     "Jenis", "Estimasi", "Kompensasi", "Dibayar", "Status",
-                     "Bukti", "Keterangan", "Disetujui Oleh"]
+            kolom = ["ID", "Tanggal", "Jatuh Tempo", "Peminjam", "NIM", "Kode", "Barang",
+                     "Jenis", "Estimasi", "Kompensasi", "Dibayar", "Status Pembayaran",
+                     "Status", "Keterangan", "Disetujui Oleh"]
             st.dataframe(df[kolom], hide_index=True)
             unduh_csv(df[kolom], "laporan_kerusakan.csv", "unduh_kerusakan")
 
@@ -1514,15 +1530,17 @@ def halaman_kompensasi():
     if not boleh("kelola_kompensasi"):
         return
     user = pengguna()
-    st.header("💸 Persetujuan Kompensasi")
+    st.header("dY', Persetujuan Kompensasi")
     st.caption(
-        "Nominal kompensasi dihitung otomatis dari data barang (harga baru / "
-        "biaya perbaikan). Admin/Pengurus cukup menyetujui atau menolak. "
-        "Kas masuk hanya tercatat saat pembayaran benar-benar diterima."
+        "Nominal kerusakan dihitung otomatis dari data barang. Setiap "
+        "kompensasi punya jangka waktu pembayaran dan status Lunas/Belum "
+        "Lunas. Pembayaran kompensasi dan denda keterlambatan otomatis masuk "
+        "ke Kas."
     )
 
-    tab_menunggu, tab_bayar, tab_semua = st.tabs(
-        ["⏳ Menunggu Persetujuan", "💳 Siap Dibayar", "📋 Semua Laporan"]
+    tab_menunggu, tab_bayar, tab_denda, tab_semua = st.tabs(
+        ["Menunggu Persetujuan", "Siap Dibayar",
+         "Denda Keterlambatan", "Semua Laporan"]
     )
 
     with tab_menunggu:
@@ -1532,6 +1550,7 @@ def halaman_kompensasi():
         else:
             df = ke_dataframe(rows)
             df["Tanggal"] = df["tanggal"].map(tanggal_indo)
+            df["Jatuh Tempo"] = df["tanggal_jatuh_tempo"].map(tanggal_indo)
             df["Kompensasi Otomatis"] = df["nilai_kompensasi"].map(rupiah)
             df = df.rename(columns={
                 "id": "ID", "peminjam": "Peminjam", "nim": "NIM",
@@ -1539,12 +1558,13 @@ def halaman_kompensasi():
                 "status": "Status", "keterangan": "Keterangan",
             })
             st.dataframe(
-                df[["ID", "Tanggal", "Peminjam", "NIM", "Kode", "Barang",
-                    "Jenis", "Kompensasi Otomatis", "Status", "Keterangan"]],
+                df[["ID", "Tanggal", "Jatuh Tempo", "Peminjam", "NIM", "Kode",
+                    "Barang", "Jenis", "Kompensasi Otomatis", "Status",
+                    "Keterangan"]],
                 hide_index=True,
             )
             opsi = {
-                r["id"]: f'#{r["id"]} — {r["peminjam"]} · {r["barang"]} '
+                r["id"]: f'#{r["id"]} · {r["peminjam"]} · {r["barang"]} '
                          f'({r["jenis"]})'
                 for r in rows
             }
@@ -1564,15 +1584,29 @@ def halaman_kompensasi():
                     f"{rupiah(barang['harga_perbaikan_maks'])}. Nominal tidak "
                     "perlu diisi manual."
                 )
+            jatuh_awal = (
+                date.fromisoformat(data["tanggal_jatuh_tempo"])
+                if data["tanggal_jatuh_tempo"]
+                else date.today() + timedelta(days=7)
+            )
+            tanggal_jatuh = st.date_input(
+                "Jangka waktu pembayaran (jatuh tempo)",
+                value=jatuh_awal,
+                key=f"kompensasi_jatuh_{pilihan}",
+            )
             catatan = st.text_input("Catatan persetujuan", key="kompensasi_catatan")
             c1, c2 = st.columns(2)
             if c1.button("✅ Setujui Kompensasi", type="primary",
                          use_container_width=True, key="setuju_kompensasi"):
                 try:
                     db.setujui_kompensasi(
-                        pilihan, nilai, pengguna=user, catatan=catatan, setuju=True
+                        pilihan, nilai, pengguna=user, catatan=catatan,
+                        setuju=True, jatuh_tempo=tanggal_jatuh.isoformat(),
                     )
-                    flash(f"Kompensasi #{pilihan} disetujui.")
+                    flash(
+                        f"Kompensasi #{pilihan} disetujui (Belum Lunas). "
+                        "Catat pembayaran di tab Siap Dibayar."
+                    )
                     st.rerun()
                 except (ValueError, PermissionError) as e:
                     st.error(str(e))
@@ -1588,26 +1622,41 @@ def halaman_kompensasi():
                     st.error(str(e))
 
     with tab_bayar:
-        rows = db.list_kerusakan(["Disetujui", "Dibayar Sebagian"], pengguna=user)
+        rows = db.list_kerusakan(["Disetujui", "Dibayar Sebagian"],
+                                 pengguna=user)
         if not rows:
             st.info("Tidak ada kompensasi yang siap dibayar.")
         else:
+            hari_ini = date.today().isoformat()
             df = ke_dataframe(rows)
+            df["Jatuh Tempo"] = df["tanggal_jatuh_tempo"].map(tanggal_indo)
             df["Kompensasi"] = df["nilai_kompensasi"].map(rupiah)
             df["Dibayar"] = df["dibayar"].map(rupiah)
             df["Sisa"] = (df["nilai_kompensasi"] - df["dibayar"]).map(rupiah)
+            df["Status Pembayaran"] = df.apply(
+                lambda r: db.status_lunas_kerusakan(r), axis=1
+            )
+            df["Keterlambatan"] = df.apply(
+                lambda r: "Terlambat" if (
+                    r["tanggal_jatuh_tempo"]
+                    and r["tanggal_jatuh_tempo"] < hari_ini
+                    and db.status_lunas_kerusakan(r) != "Lunas"
+                ) else "-",
+                axis=1,
+            )
             df = df.rename(columns={
                 "id": "ID", "peminjam": "Peminjam", "nim": "NIM",
                 "barang": "Barang", "jenis": "Jenis", "status": "Status",
             })
             st.dataframe(
-                df[["ID", "Peminjam", "NIM", "Barang", "Jenis",
-                    "Kompensasi", "Dibayar", "Sisa", "Status"]],
+                df[["ID", "Peminjam", "NIM", "Barang", "Jenis", "Jatuh Tempo",
+                    "Kompensasi", "Dibayar", "Sisa", "Status Pembayaran",
+                    "Keterlambatan"]],
                 hide_index=True,
             )
             opsi = {
-                r["id"]: f'#{r["id"]} — {r["peminjam"]} · {r["barang"]} · '
-                         f'sisa {rupiah(max(r["nilai_kompensasi"] - r["dibayar"], 0))}'
+                r["id"]: f'#{r["id"]} · {r["peminjam"]} · {r["barang"]} '
+                         f'· sisa {rupiah(max(r["nilai_kompensasi"] - r["dibayar"], 0))}'
                 for r in rows
             }
             pilihan = st.selectbox(
@@ -1616,20 +1665,98 @@ def halaman_kompensasi():
             )
             data = next(r for r in rows if r["id"] == pilihan)
             sisa = max(int(data["nilai_kompensasi"]) - int(data["dibayar"]), 0)
+            st.caption(
+                f"Jatuh tempo: **{tanggal_indo(data['tanggal_jatuh_tempo'])}** "
+                f"· Status: **{db.status_lunas_kerusakan(data)}** "
+                f"· Sisa: **{rupiah(sisa)}**"
+            )
             tanggal = st.date_input("Tanggal Pembayaran", value=date.today(),
                                     key="bayar_tanggal")
             jumlah = st.number_input(
                 "Jumlah dibayar (Rp)", min_value=1, value=max(sisa, 1),
                 step=10000, key="bayar_jumlah",
             )
-            bukti = st.text_input("Bukti pembayaran", key="bayar_bukti")
             if st.button("Catat Pembayaran", type="primary", key="catat_bayar"):
                 try:
                     status = db.catat_pembayaran_kompensasi(
-                        pilihan, tanggal.isoformat(), jumlah, bukti, pengguna=user
+                        pilihan, tanggal.isoformat(), jumlah, pengguna=user
                     )
                     flash(
-                        f"Pembayaran {rupiah(jumlah)} dicatat. Status: {status}."
+                        f"Pembayaran {rupiah(jumlah)} dicatat. Status: {status}. "
+                        "Otomatis masuk ke Kas."
+                    )
+                    st.rerun()
+                except (ValueError, PermissionError) as e:
+                    st.error(str(e))
+
+    with tab_denda:
+        rows = db.list_denda_terlambat(pengguna=user)
+        if not rows:
+            st.info("Tidak ada denda keterlambatan yang perlu dibayar.")
+        else:
+            hari_ini = date.today().isoformat()
+            df = ke_dataframe(rows)
+            df["Tanggal Pinjam"] = df["tanggal_pinjam"].map(tanggal_indo)
+            df["Batas Kembali"] = df["batas_kembali"].map(tanggal_indo)
+            df["Jatuh Tempo Denda"] = df["jatuh_tempo_denda"].map(tanggal_indo)
+            df["Denda"] = df["denda_terlambat"].map(rupiah)
+            df["Dibayar"] = df["denda_dibayar"].map(rupiah)
+            df["Sisa"] = (df["denda_terlambat"] - df["denda_dibayar"]).map(rupiah)
+            df["Status Pembayaran"] = df.apply(
+                lambda r: db.status_lunas_denda(r), axis=1
+            )
+            df["Keterlambatan"] = df.apply(
+                lambda r: "Terlambat" if (
+                    r["jatuh_tempo_denda"]
+                    and r["jatuh_tempo_denda"] < hari_ini
+                    and db.status_lunas_denda(r) != "Lunas"
+                ) else "-",
+                axis=1,
+            )
+            df = df.rename(columns={
+                "id": "ID", "nama_peminjam": "Peminjam", "nim": "NIM",
+            })
+            st.dataframe(
+                df[["ID", "Peminjam", "NIM", "Tanggal Pinjam", "Batas Kembali",
+                    "Jatuh Tempo Denda", "Denda", "Dibayar", "Sisa",
+                    "Status Pembayaran", "Keterlambatan"]],
+                hide_index=True,
+            )
+            opsi = {
+                r["id"]: f'#{r["id"]} · {r["nama_peminjam"]} ({r["nim"]}) '
+                         f'· sisa {rupiah(max(r["denda_terlambat"] - r["denda_dibayar"], 0))}'
+                for r in rows
+            }
+            pilihan = st.selectbox(
+                "Pilih denda", list(opsi), format_func=format_opsi(opsi),
+                key="bayar_denda_pilih",
+            )
+            data = next(r for r in rows if r["id"] == pilihan)
+            sisa = max(int(data["denda_terlambat"]) - int(data["denda_dibayar"]), 0)
+            st.caption(
+                f"Jatuh tempo denda: "
+                f"**{tanggal_indo(data['jatuh_tempo_denda'])}** · "
+                f"Status: **{db.status_lunas_denda(data)}** · "
+                f"Sisa: **{rupiah(sisa)}**"
+            )
+            tanggal_denda = st.date_input(
+                "Tanggal Pembayaran Denda", value=date.today(),
+                key="bayar_denda_tanggal",
+            )
+            jumlah_denda = st.number_input(
+                "Jumlah dibayar (Rp)", min_value=1, value=max(sisa, 1),
+                step=5000, key="bayar_denda_jumlah",
+            )
+            if st.button("Catat Pembayaran Denda", type="primary",
+                         key="catat_bayar_denda"):
+                try:
+                    hasil = db.catat_pembayaran_denda(
+                        pilihan, tanggal_denda.isoformat(), jumlah_denda,
+                        pengguna=user,
+                    )
+                    flash(
+                        f"Pembayaran denda {rupiah(jumlah_denda)} dicatat. "
+                        f"Sisa {rupiah(hasil['sisa'])}. Otomatis masuk ke Kas."
                     )
                     st.rerun()
                 except (ValueError, PermissionError) as e:
@@ -1644,16 +1771,22 @@ def halaman_kompensasi():
             df["Kompensasi"] = df["nilai_kompensasi"].map(rupiah)
             df["Dibayar"] = df["dibayar"].map(rupiah)
             df["Tanggal"] = df["tanggal"].map(tanggal_indo)
+            df["Jatuh Tempo"] = df["tanggal_jatuh_tempo"].map(tanggal_indo)
+            df["Status Pembayaran"] = df.apply(
+                lambda r: db.status_lunas_kerusakan(r), axis=1
+            )
             df = df.rename(columns={
                 "id": "ID", "peminjam": "Peminjam", "nim": "NIM",
                 "barang": "Barang", "jenis": "Jenis", "status": "Status",
-                "bukti": "Bukti", "keterangan": "Keterangan",
+                "keterangan": "Keterangan",
                 "disetujui_oleh": "Disetujui Oleh",
+                "tanggal_persetujuan": "Tanggal Persetujuan",
+                "tanggal_bayar": "Tanggal Bayar",
             })
             st.dataframe(
-                df[["ID", "Tanggal", "Peminjam", "NIM", "Barang", "Jenis",
-                    "Kompensasi", "Dibayar", "Status", "Disetujui Oleh",
-                    "Bukti", "Keterangan"]],
+                df[["ID", "Tanggal", "Jatuh Tempo", "Peminjam", "NIM", "Barang",
+                    "Jenis", "Kompensasi", "Dibayar", "Status Pembayaran",
+                    "Status", "Disetujui Oleh", "Keterangan"]],
                 hide_index=True,
             )
 
@@ -1671,8 +1804,9 @@ def halaman_keuangan():
     user = pengguna()
     st.header("💰 Keuangan & Kas")
     st.caption(
-        "Catat semua uang masuk/keluar. Nilai kerusakan tidak dihitung sebagai "
-        "kas keluar sebelum benar-benar dibayarkan."
+        "Catat semua uang masuk/keluar. Pembayaran kompensasi dan denda "
+        "keterlambatan otomatis masuk ke kas saat dibayarkan; pengeluaran "
+        "dicatat saat uang benar-benar keluar."
     )
 
     bulan = date.today().strftime("%Y-%m")
@@ -1703,14 +1837,11 @@ def halaman_keuangan():
                 "Keterangan", placeholder="Contoh: Pembelian kabel HDMI",
                 key="kas_keterangan",
             )
-            bukti = st.text_input(
-                "Bukti transaksi (opsional)", key="kas_bukti"
-            )
             if st.form_submit_button("Simpan Transaksi", type="primary"):
                 try:
                     db.tambah_kas(
                         tanggal.isoformat(), jenis, kategori, jumlah,
-                        keterangan, bukti=bukti, pengguna=user,
+                        keterangan, pengguna=user,
                     )
                     flash(
                         f"Transaksi kas {jenis.lower()} {rupiah(jumlah)} "
@@ -1741,18 +1872,18 @@ def halaman_keuangan():
             df = df.rename(columns={
                 "jenis": "Jenis", "kategori": "Kategori",
                 "keterangan": "Keterangan", "petugas": "Petugas",
-                "bukti": "Bukti",
             })
             kolom = ["Tanggal", "Jenis", "Kategori", "Jumlah", "Keterangan",
-                     "Petugas", "Bukti"]
+                     "Petugas"]
             st.dataframe(df[kolom], hide_index=True)
             unduh_csv(df[kolom], "riwayat_kas.csv", "unduh_kas")
 
     with tabs[2]:
         st.markdown(
             """
-            **Kas masuk:** pembayaran kompensasi barang rusak/hilang,
-            denda, donasi, dan penerimaan lain yang berkaitan dengan inventaris.
+            **Kas masuk:** kompensasi kerusakan/kehilangan dan denda otomatis
+            dicatat saat pengembalian diproses atau kompensasi disetujui. Donasi
+            dan penerimaan inventaris lain dicatat melalui form kas.
 
             **Kas keluar:** biaya servis/perbaikan, pembelian barang pengganti,
             pembelian komponen, dan biaya perawatan inventaris.
@@ -1885,9 +2016,15 @@ def halaman_riwayat():
                 except (ValueError, PermissionError) as e:
                     st.error(str(e))
     elif int(loan["denda_terlambat"] or 0) > 0:
+        total_denda = int(loan["denda_terlambat"] or 0)
+        dibayar_denda = int(loan["denda_dibayar"] or 0)
+        sisa_denda = max(total_denda - dibayar_denda, 0)
+        status_denda = db.status_lunas_denda(loan)
         st.caption(
-            f"Denda keterlambatan tercatat: **{rupiah(loan['denda_terlambat'])}** "
-            f"({rupiah(db.DENDA_TERLAMBAT_PER_HARI)}/hari)."
+            f"Denda keterlambatan tercatat: **{rupiah(total_denda)}** "
+            f"({rupiah(db.DENDA_TERLAMBAT_PER_HARI)}/hari) · "
+            f"Jatuh tempo **{tanggal_indo(loan['jatuh_tempo_denda'])}** · "
+            f"Status **{status_denda}** · Sisa **{rupiah(sisa_denda)}**."
         )
 
     df_detail = pd.DataFrame(
@@ -1900,13 +2037,34 @@ def halaman_riwayat():
                 "Tgl Kembali": tanggal_indo(d["tanggal_kembali"]),
                 "Tindak Lanjut": d["tindak_lanjut"] or "-",
                 "Kompensasi": rupiah(d["denda"]),
-                "Bukti": d["bukti"] or "-",
                 "Penyelesaian": d["status_penyelesaian"] or "-",
             }
             for d in detail
         ]
     )
     st.dataframe(df_detail, hide_index=True)
+
+    laporan_terkait = [
+        k for k in db.list_kerusakan(pengguna=user)
+        if k["peminjaman_id"] == loan["id"]
+    ]
+    if laporan_terkait:
+        st.markdown("**Kompensasi & Denda Terkait**")
+        df_lap = ke_dataframe(laporan_terkait)
+        df_lap["Kompensasi"] = df_lap["nilai_kompensasi"].map(rupiah)
+        df_lap["Dibayar"] = df_lap["dibayar"].map(rupiah)
+        df_lap["Jatuh Tempo"] = df_lap["tanggal_jatuh_tempo"].map(tanggal_indo)
+        df_lap["Status Pembayaran"] = df_lap.apply(
+            lambda r: db.status_lunas_kerusakan(r), axis=1
+        )
+        df_lap = df_lap.rename(columns={
+            "jenis": "Jenis", "status": "Status",
+        })
+        st.dataframe(
+            df_lap[["Jenis", "Kompensasi", "Dibayar", "Jatuh Tempo",
+                    "Status Pembayaran", "Status"]],
+            hide_index=True,
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -2066,10 +2224,9 @@ def halaman_laporan():
             df_kas = df_kas.rename(columns={
                 "jenis": "Jenis", "kategori": "Kategori",
                 "keterangan": "Keterangan", "petugas": "Petugas",
-                "bukti": "Bukti",
             })
             kolom_kas = ["Tanggal", "Jenis", "Kategori", "Jumlah",
-                         "Keterangan", "Petugas", "Bukti"]
+                         "Keterangan", "Petugas"]
             st.dataframe(df_kas[kolom_kas], hide_index=True)
             unduh_csv(df_kas[kolom_kas], "laporan_arus_kas.csv",
                       "unduh_kas_laporan")
@@ -2084,6 +2241,7 @@ def halaman_laporan():
             st.info("Belum ada laporan kerusakan pada periode ini.")
         else:
             df = ke_dataframe(rows)
+            df = df.drop(columns=["bukti"], errors="ignore")
             df["Tanggal"] = df["tanggal"].map(tanggal_indo)
             df["Estimasi"] = df["estimasi_biaya"].map(rupiah)
             df["Kompensasi"] = df["nilai_kompensasi"].map(rupiah)
@@ -2091,7 +2249,7 @@ def halaman_laporan():
             df = df.rename(columns={
                 "id": "ID", "peminjam": "Peminjam", "nim": "NIM",
                 "kode": "Kode", "barang": "Barang", "jenis": "Jenis",
-                "bukti": "Bukti", "status": "Status", "keterangan": "Keterangan",
+                "status": "Status", "keterangan": "Keterangan",
                 "disetujui_oleh": "Disetujui Oleh",
                 "tanggal_persetujuan": "Tanggal Persetujuan",
                 "tanggal_bayar": "Tanggal Bayar",
@@ -2273,7 +2431,7 @@ def halaman_akses():
             ("Mengubah jumlah/status stok",
              "Mengawasi keseluruhan aset dan memastikan laporan sesuai kondisi nyata.",
              "Memvalidasi perubahan stok dan melakukan koreksi bila ada selisih.",
-             "Dapat memperbarui stok saat barang masuk/dipinjam/kembali/rusak/hilang; wajib berdasarkan transaksi/bukti."),
+             "Dapat memperbarui stok saat barang masuk/dipinjam/kembali/rusak/hilang; wajib berdasarkan transaksi."),
             ("Mencatat peminjaman tanpa persetujuan",
              "Memantau transaksi dan memastikan prosedur berjalan.",
              "Mengawasi transaksi, ketersediaan barang, dan kepatuhan pencatatan.",
@@ -2289,15 +2447,15 @@ def halaman_akses():
             ("Kerusakan/kehilangan dan kompensasi",
              "Menetapkan keputusan akhir kompensasi dan kebijakan organisasi.",
              "Memeriksa kasus, menghitung, dan mengusulkan nominal serta tindak lanjut.",
-             "Membuat laporan awal, melampirkan bukti, mencatat status; tidak menetapkan nominal kompensasi."),
+             "Membuat laporan awal dan mencatat status; tidak menetapkan nominal kompensasi."),
             ("Harga dan biaya perbaikan",
              "Mengawasi nilai aset dan menyetujui kebijakan/keputusan penting.",
-             "Memvalidasi harga dan biaya berdasarkan bukti serta mengusulkan tindak lanjut.",
-             "Memasukkan data harga/estimasi/tagihan dan bukti pendukung; Koordinator memvalidasi."),
+             "Memvalidasi harga dan biaya serta mengusulkan tindak lanjut.",
+             "Memasukkan data harga/estimasi/tagihan; Koordinator memvalidasi."),
             ("Kas masuk dan kas keluar",
              "Mengawasi keseluruhan arus kas dan laporan keuangan.",
              "Memeriksa transaksi keuangan terkait inventaris sesuai penugasan.",
-             "Input pembayaran kompensasi dan pengeluaran operasional dengan bukti; tidak mengubah laporan keuangan menyeluruh."),
+             "Input pembayaran kompensasi dan pengeluaran operasional; tidak mengubah laporan keuangan menyeluruh."),
             ("Dashboard dan KPI",
              "Melihat seluruh KPI untuk evaluasi dan keputusan organisasi.",
              "Melihat rincian operasional dan keuangan inventaris untuk mengendalikan pekerjaan.",
@@ -2447,6 +2605,11 @@ MENU = {
 
 # Menu sesuai revisi: tanpa tahap persetujuan. Pencatatan langsung.
 MENU_ROLE = {
+    db.ROLE_PEMINJAM: [
+        "dashboard", "barang", "peminjam", "ajukan",
+        "pengembalian", "kerusakan", "kompensasi", "keuangan",
+        "riwayat", "laporan", "akses", "audit",
+    ],
     db.ROLE_KETUA: [
         "dashboard", "barang", "peminjam", "ajukan",
         "pengembalian", "kerusakan", "kompensasi", "keuangan",
